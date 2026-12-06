@@ -118,6 +118,22 @@ void main() {
       ]);
     });
 
+    test('keeps the original epicEFI signature and never sends Q', () async {
+      const signature = 'epicEFI dev.2026.01.01.example.123456789';
+      const version = 'epicEFI v20260101@123456789 example';
+      ecu.handlers[0x53] = (_) => ascii.encode(signature);
+      ecu.handlers[0x56] = (_) => [...ascii.encode(version), 0];
+
+      final id = await client.identify();
+      expect(id.signature, signature);
+      expect(id.version, version);
+      expect(id.family, EcuFamily.rusefi);
+      expect(ecu.received, [
+        [0x53],
+        [0x56],
+      ]);
+    });
+
     test('still identifies a rusEFI that does not answer V', () async {
       ecu.handlers[0x53] = (_) => ascii.encode('rusEFI master.2024.01.01.x.1');
 

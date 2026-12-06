@@ -22,7 +22,9 @@ enum EcuFamily {
   /// The family a signature belongs to.
   static EcuFamily of(String signature) {
     final lower = signature.trim().toLowerCase();
-    if (lower.startsWith('rusefi')) return rusefi;
+    if (lower.startsWith('rusefi') || lower.startsWith('epicefi ')) {
+      return rusefi;
+    }
     if (lower.startsWith('speeduino')) return speeduino;
     return other;
   }
@@ -120,9 +122,9 @@ class EcuClient {
   /// This is the whole of the connection handshake, and it has to work before
   /// FoxTune knows which firmware it is talking to - so it only uses what
   /// every supported ECU understands. Both answer `S`, with different things:
-  /// rusEFI with its signature (its `queryCommand`), Speeduino with its
-  /// display string. So `S` goes first. A reply that starts "rusEFI" is the
-  /// signature, and `V` gives the version; anything else is a display string,
+  /// rusEFI and epicEFI with their signature, Speeduino with its display string.
+  /// So `S` goes first. A rusEFI or epicEFI reply is the signature, and `V`
+  /// gives the version. Otherwise the reply is a display string,
   /// and `Q` gives the signature - the command Speeduino's definition names as
   /// its `queryCommand`, which MegaSquirt shares.
   ///
