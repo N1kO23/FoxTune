@@ -68,9 +68,30 @@ class _TableEditorScreenState extends ConsumerState<TableEditorScreen>
         final selectedId = ref.watch(selectedTableProvider) ?? tables.first.id;
         final table = definition.tableNamed(selectedId) ?? tables.first;
         final view = TableView.of(tune, table);
+        final toolbar = _Toolbar(
+          tables: tables,
+          view: view,
+          selectedId: table.id,
+          permission: permission,
+          tune: tune,
+          showSurface: _showSurface,
+          onToggleSurface: () => setState(() => _showSurface = !_showSurface),
+          onSelect: (id) {
+            ref.read(selectedTableProvider.notifier).select(id);
+            setState(() => _selection = const CellSelection.single(0, 0));
+          },
+        );
         if (view == null) {
-          return _ErrorPane(
-            message: 'Table "${table.title}" could not be resolved.',
+          return Column(
+            children: [
+              toolbar,
+              const Divider(height: 1),
+              Expanded(
+                child: _ErrorPane(
+                  message: 'Table "${table.title}" could not be resolved.',
+                ),
+              ),
+            ],
           );
         }
 
@@ -78,20 +99,7 @@ class _TableEditorScreenState extends ConsumerState<TableEditorScreen>
 
         return Column(
           children: [
-            _Toolbar(
-              tables: tables,
-              view: view,
-              selectedId: table.id,
-              permission: permission,
-              tune: tune,
-              showSurface: _showSurface,
-              onToggleSurface: () =>
-                  setState(() => _showSurface = !_showSurface),
-              onSelect: (id) {
-                ref.read(selectedTableProvider.notifier).select(id);
-                setState(() => _selection = const CellSelection.single(0, 0));
-              },
-            ),
+            toolbar,
             const Divider(height: 1),
             if (!view.isXAxisAscending || !view.isYAxisAscending)
               _AxisOrderWarning(
@@ -245,7 +253,7 @@ class _Toolbar extends ConsumerWidget {
   final List<IniTable> tables;
 
   /// The table currently open, for the per-table file actions.
-  final TableView view;
+  final TableView? view;
 
   final String selectedId;
   final WritePermission permission;
@@ -342,13 +350,14 @@ class _Toolbar extends ConsumerWidget {
               icon: const Icon(Icons.save),
               label: const Text('Burn to ECU'),
             ),
-          IconButton(
-            tooltip: showSurface ? 'Hide 3D surface' : 'Show 3D surface',
-            isSelected: showSurface,
-            icon: const Icon(Icons.view_in_ar_outlined),
-            selectedIcon: const Icon(Icons.view_in_ar),
-            onPressed: onToggleSurface,
-          ),
+          if (view != null)
+            IconButton(
+              tooltip: showSurface ? 'Hide 3D surface' : 'Show 3D surface',
+              isSelected: showSurface,
+              icon: const Icon(Icons.view_in_ar_outlined),
+              selectedIcon: const Icon(Icons.view_in_ar),
+              onPressed: onToggleSurface,
+            ),
           if (!offline)
             TextButton.icon(
               onPressed: () => ref.read(tuneProvider.notifier).reload(),
@@ -368,16 +377,18 @@ class _Toolbar extends ConsumerWidget {
                 onPressed: () => MsqActions.save(context, ref, tune),
                 child: const Text('Save tune as .msq'),
               ),
-              MenuItemButton(
-                leadingIcon: const Icon(Icons.grid_on_outlined),
-                onPressed: () => TableFileActions.export(context, ref, view),
-                child: const Text('Export this table'),
-              ),
-              MenuItemButton(
-                leadingIcon: const Icon(Icons.grid_4x4),
-                onPressed: () => TableFileActions.import(context, ref, view),
-                child: const Text('Import into this table'),
-              ),
+              if (view case final table?) ...[
+                MenuItemButton(
+                  leadingIcon: const Icon(Icons.grid_on_outlined),
+                  onPressed: () => TableFileActions.export(context, ref, table),
+                  child: const Text('Export this table'),
+                ),
+                MenuItemButton(
+                  leadingIcon: const Icon(Icons.grid_4x4),
+                  onPressed: () => TableFileActions.import(context, ref, table),
+                  child: const Text('Import into this table'),
+                ),
+              ],
               // How a file reaches an ECU: loaded into its tune, which only
               // changes the in-memory tune; the ECU is not touched until the
               // user burns. With no ECU, opening another file is the port

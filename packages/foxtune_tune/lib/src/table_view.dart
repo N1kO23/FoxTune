@@ -42,16 +42,37 @@ class TableView {
     IniTable table, {
     TuneValueResolver? resolver,
   }) {
-    final page = table.page;
-    if (page == null) return null;
+    final constants = tune.definition.constants;
+    // The fields in [Constants] define the actual byte locations. Some
+    // [TableEditor] entries omit the page or give a different number.
+    final values = constants.findField(table.zBins);
+    final xBins = constants.findField(table.xBins.constant);
+    final yBins = constants.findField(table.yBins.constant);
+    final page = values?.page.number;
+    if (page == null ||
+        page != xBins?.page.number ||
+        page != yBins?.page.number) {
+      return null;
+    }
 
-    final z = tune.definition.constants.findField(table.zBins)?.field;
-    final x = tune.definition.constants.findField(table.xBins.constant)?.field;
-    final y = tune.definition.constants.findField(table.yBins.constant)?.field;
+    final z = values?.field;
+    final x = xBins?.field;
+    final y = yBins?.field;
     if (z is! IniArrayField || x is! IniArrayField || y is! IniArrayField) {
       return null;
     }
-    if (z.shape.length != 2) return null;
+    if (z.shape.length != 2 || x.shape.length != 1 || y.shape.length != 1) {
+      return null;
+    }
+    // Both dimension orders occur in definitions. The axis arrays tell us
+    // how many columns and rows the row-major value grid actually has.
+    final columns = x.length;
+    final rows = y.length;
+    final (first, second) = (z.shape[0], z.shape[1]);
+    if (!((first == columns && second == rows) ||
+        (first == rows && second == columns))) {
+      return null;
+    }
 
     final view = TableView._(
       table: table,
@@ -75,8 +96,8 @@ class TableView {
       zField: z,
       xField: x,
       yField: y,
-      xReversed: view._storedDescending(x, z.shape[1]),
-      yReversed: view._storedDescending(y, z.shape[0]),
+      xReversed: view._storedDescending(x, columns),
+      yReversed: view._storedDescending(y, rows),
     );
   }
 
@@ -100,10 +121,10 @@ class TableView {
   final bool yReversed;
 
   /// Number of columns (X positions).
-  int get columns => zField.shape[1];
+  int get columns => xField.length;
 
   /// Number of rows (Y positions).
-  int get rows => zField.shape[0];
+  int get rows => yField.length;
 
   /// Human-readable title.
   String get title => table.title;

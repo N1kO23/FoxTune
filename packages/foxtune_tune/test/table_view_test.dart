@@ -50,6 +50,33 @@ TableView viewOf(TuneState tune) =>
     TableView.of(tune, tune.definition.tables.single)!;
 
 void main() {
+  test('infers the page and uses the axes of a rectangular table', () {
+    final doc = IniParser().parse('''
+[Constants]
+nPages = 2
+pageSize = 1, 11
+page = 2
+  zTable = array, U08, 0, [2x3], "%", 1, 0, 0, 100, 0
+  xAxis = array, U08, 6, [2], "", 1, 0, 0, 100, 0
+  yAxis = array, U08, 8, [3], "", 1, 0, 0, 100, 0
+[TableEditor]
+  table = t, tMap, "Implicit page"
+    xBins = xAxis, rpm
+    yBins = yAxis, gear
+    zBins = zTable
+''');
+    final tune = TuneState.empty(doc);
+    final view = viewOf(tune);
+    expect(view.page, 2);
+    expect(view.columns, 2);
+    expect(view.rows, 3);
+
+    view.setValueAt(2, 0, 39);
+    expect(view.rawAt(2, 0), 39);
+    expect(tune.readRaw(2, view.zField, 4), 39);
+    expect(tune.readRaw(2, view.zField, 5), 0);
+  });
+
   group('axis orientation', () {
     test('ascending axes are presented as stored', () {
       final tune = tuneWith(

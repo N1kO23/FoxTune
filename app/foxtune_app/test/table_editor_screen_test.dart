@@ -34,9 +34,10 @@ void main() {
 
   late IniDocument doc;
   late TuneState tune;
+  late String source;
 
   setUpAll(() async {
-    final source = await rootBundle.loadString('assets/speeduino.ini');
+    source = await rootBundle.loadString('assets/speeduino.ini');
     doc = IniParser(defined: {'CELSIUS'}).parse(source);
   });
 
@@ -140,6 +141,32 @@ void main() {
     await pumpEditor(tester, size: const Size(420, 900));
     // Guards the second fault found here: the table dropdown sized itself to
     // its widest title and overflowed the toolbar in portrait.
+    expect(tester.takeException(), isNull);
+    expect(find.byType(TableGrid), findsOneWidget);
+  });
+
+  testWidgets('can leave an unresolved table at phone width', (tester) async {
+    final withBrokenTable = source.replaceFirst('[TableEditor]', '''
+[TableEditor]
+  table = brokenTable, brokenMap, "Unresolved example", 1
+    xBins = missingX
+    yBins = missingY
+    zBins = missingZ
+''');
+    tune = TuneState.empty(
+      IniParser(defined: {'CELSIUS'}).parse(withBrokenTable),
+    );
+    await pumpEditor(tester, size: const Size(420, 900));
+
+    final picker = find.byType(DropdownButton<String>);
+    expect(
+      find.text('Table "Unresolved example" could not be resolved.'),
+      findsOneWidget,
+    );
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VE Table').last);
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byType(TableGrid), findsOneWidget);
   });
