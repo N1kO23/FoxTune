@@ -12,6 +12,7 @@ import '../dashboard/dashboard_controller.dart';
 import '../dashboard/live_demand.dart';
 import '../tune/tune_controller.dart';
 import 'log_files.dart';
+import 'log_profiles.dart';
 
 /// State of the datalogger.
 class LogSession {
@@ -51,6 +52,7 @@ class LogController extends Notifier<LogSession> {
   /// keeps pace with the ECU however busy this isolate is, and none of its
   /// formatting - a thousand columns a row for rusEFI - is done here.
   WorkerRecording? _recording;
+  bool _starting = false;
 
   /// What has the whole live data block polled while a log is recorded: a
   /// log keeps every channel.
@@ -76,7 +78,7 @@ class LogController extends Notifier<LogSession> {
 
   /// Begins recording to a timestamped file in the documents directory.
   Future<void> start() async {
-    if (state.recording) return;
+    if (state.recording || _starting) return;
 
     final connection = ref.read(connectionProvider);
     if (connection is! EcuConnected || connection.definition == null) {
@@ -101,13 +103,29 @@ class LogController extends Notifier<LogSession> {
     final tune = ref.read(tuneProvider).value;
     final resolve = tune == null ? null : TuneValueResolver(tune).resolve;
     final spacing = ref.read(appSettingsProvider).logSpacing;
-    final recorder = LogRecorder(
-      definition: definition,
-      constantResolver: resolve,
-      spacing: spacing,
-    );
-
+    _starting = true;
     try {
+      final profile = (await ref.read(logProfilesProvider.future)).active;
+      if (!identical(connection, ref.read(connectionProvider))) return;
+      final available = definition.datalog
+          .map((entry) => entry.channel)
+          .toSet();
+      final channelRates = {
+        for (final entry
+            in (profile?.channelRates ?? const <String, int>{}).entries)
+          if (available.contains(entry.key)) entry.key: entry.value,
+      };
+      if (profile != null && channelRates.isEmpty) {
+        throw StateError(
+          'The selected log profile has no enabled channels in this INI.',
+        );
+      }
+      final recorder = LogRecorder(
+        definition: definition,
+        constantResolver: resolve,
+        spacing: spacing,
+        channelRates: channelRates,
+      );
       final dir = await ref.read(logDirectoryProvider.future);
       final stamp = DateTime.now()
           .toIso8601String()
@@ -128,6 +146,17 @@ class LogController extends Notifier<LogSession> {
               definition.outputChannels,
               constantResolver: resolve,
             ).decode(await client.readRealtime(count: size));
+      if (!identical(connection, ref.read(connectionProvider))) return;
+
+      final dropped = MslLogWriter.forDefinition(
+        definition,
+        probe: probe,
+        constantResolver: resolve,
+        selectedChannels: profile == null ? null : channelRates.keys.toSet(),
+      ).dropped;
+      if (profile != null && dropped.length == channelRates.length) {
+        throw StateError('None of the selected channels are available.');
+      }
 
       final worker = ref.read(connectionProvider.notifier).worker;
       if (worker != null && ref.read(realtimeMonitorProvider) != null) {
@@ -138,6 +167,7 @@ class LogController extends Notifier<LogSession> {
             probe: probe.block,
             tune: tune,
             spacing: spacing,
+            channelRates: channelRates,
           ),
         );
         // A log that cannot be written ends here, and says why.
@@ -156,11 +186,7 @@ class LogController extends Notifier<LogSession> {
           path: file.path,
           startedAt: DateTime.now(),
           // Worked out here once, from the same probe the log's columns are.
-          droppedChannels: MslLogWriter.forDefinition(
-            definition,
-            probe: probe,
-            constantResolver: resolve,
-          ).dropped,
+          droppedChannels: dropped,
         );
         return;
       }
@@ -190,6 +216,8 @@ class LogController extends Notifier<LogSession> {
       );
     } on Object catch (error) {
       state = LogSession(recording: false, error: '$error');
+    } finally {
+      _starting = false;
     }
   }
 

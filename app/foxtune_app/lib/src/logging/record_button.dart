@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../dashboard/gauge_status.dart';
 import 'log_controller.dart';
 import 'log_files.dart';
+import 'log_profiles_screen.dart';
 
 /// Start/stop control for datalogging, with live status.
 class RecordButton extends ConsumerStatefulWidget {
@@ -82,6 +83,11 @@ class _RecordButtonState extends ConsumerState<RecordButton> {
             tooltip: 'Recorded logs',
             onPressed: () => LogFiles.showList(context),
             icon: const Icon(Icons.folder_open_outlined),
+          ),
+          IconButton(
+            tooltip: 'Log profiles',
+            onPressed: () => LogProfilesScreen.open(context),
+            icon: const Icon(Icons.tune),
           ),
         ],
       );

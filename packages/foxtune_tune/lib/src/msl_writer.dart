@@ -32,11 +32,17 @@ class MslLogWriter {
     IniDocument definition, {
     RealtimeSnapshot? probe,
     double? Function(String name)? constantResolver,
+    Set<String>? selectedChannels,
   }) {
     final columns = <IniDatalogEntry>[];
     final dropped = <String>[];
 
     for (final entry in definition.datalog) {
+      if (entry.channel != _timeChannel &&
+          selectedChannels != null &&
+          !selectedChannels.contains(entry.channel)) {
+        continue;
+      }
       final condition = entry.condition;
       if (condition != null) {
         final compiled = CompiledExpression.tryCompile(condition);
@@ -117,7 +123,11 @@ class MslLogWriter {
   ///
   /// [elapsed] is the time since recording began, which is what the `Time`
   /// column means in a log - the ECU's own clock is not a wall clock.
-  String row(RealtimeSnapshot snapshot, Duration elapsed) {
+  String row(
+    RealtimeSnapshot snapshot,
+    Duration elapsed, {
+    Map<String, double?>? heldValues,
+  }) {
     final cells = <String>[];
     for (final column in columns) {
       if (column.channel == _timeChannel) {
@@ -125,8 +135,10 @@ class MslLogWriter {
             .toStringAsFixed(column.decimals));
         continue;
       }
-      final value = snapshot[column.channel];
-      if (value == null) {
+      final value = heldValues == null
+          ? snapshot[column.channel]
+          : heldValues[column.channel];
+      if (value == null || !value.isFinite) {
         // Blank rather than a fabricated zero: an absent reading is not a
         // reading of zero, and a plot should show the gap.
         cells.add('');

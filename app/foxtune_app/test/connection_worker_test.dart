@@ -12,6 +12,7 @@ import 'package:foxtune_app/src/dashboard/live_demand.dart';
 import 'package:foxtune_app/src/definitions/definition_library.dart';
 import 'package:foxtune_app/src/logging/log_controller.dart';
 import 'package:foxtune_app/src/logging/log_files.dart';
+import 'package:foxtune_app/src/logging/log_profiles.dart';
 import 'package:foxtune_app/src/storage/json_store.dart';
 import 'package:foxtune_ini/foxtune_ini.dart';
 import 'package:foxtune_protocol/foxtune_protocol.dart';
@@ -118,6 +119,35 @@ void main() {
     expect(session.error, isNull);
     expect(session.rows, greaterThan(5));
     expect(File(session.path!).readAsLinesSync(), hasLength(4 + session.rows));
+  });
+
+  test('the worker uses the selected profile for its MSL columns', () async {
+    final container = containerFor();
+    await connect(container);
+    await container.read(logProfilesProvider.future);
+    const profile = LogProfile(
+      name: 'Two channels',
+      groups: {'rpm': 4, 'map': 1},
+    );
+    await container
+        .read(logProfilesProvider.notifier)
+        .save(
+          const LogProfiles(
+            profiles: {'Two channels': profile},
+            activeName: 'Two channels',
+          ),
+        );
+    final log = container.read(logSessionProvider.notifier);
+    await log.start();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await log.stop();
+    final session = container.read(logSessionProvider);
+    expect(session.error, isNull);
+    expect(session.rows, greaterThan(0));
+    expect(
+      File(session.path!).readAsLinesSync()[2].split('\t'),
+      unorderedEquals(['Time', 'RPM', 'MAP']),
+    );
   });
 
   /// The live data reads the ECU has answered, as (offset, count).

@@ -21,6 +21,7 @@ class LogRecorder {
     required this.definition,
     this.constantResolver,
     this.spacing = Duration.zero,
+    this.channelRates = const {},
   });
 
   final IniDocument definition;
@@ -34,6 +35,14 @@ class LogRecorder {
   /// rusEFI can report 200 times a second, with a thousand columns a row -
   /// over a megabyte of log a second. Most sessions need far less.
   final Duration spacing;
+
+  /// Target sample rates for the selected channels. An empty map records all
+  /// INI channels at the same rate.
+  final Map<String, int> channelRates;
+  final _activeRates = <int>{};
+  Duration _rowSpacing = Duration.zero;
+  final _heldValues = <String, double?>{};
+  final _dueByRate = <int, DateTime>{};
 
   IOSink? _sink;
   MslLogWriter? _writer;
@@ -73,7 +82,12 @@ class LogRecorder {
       definition,
       probe: probe,
       constantResolver: constantResolver,
+      selectedChannels: channelRates.isEmpty ? null : channelRates.keys.toSet(),
     );
+    if (channelRates.isNotEmpty &&
+        !writer.columns.any((column) => column.channel != 'time')) {
+      throw StateError('None of the selected channels are available.');
+    }
     await file.parent.create(recursive: true);
     // Held open for the life of the recording and closed by stop(); the
     // analyzer cannot see across that hand-off.
@@ -87,6 +101,19 @@ class LogRecorder {
     _rows = 0;
     _first = null;
     _due = null;
+    _heldValues.clear();
+    _dueByRate.clear();
+    _activeRates
+      ..clear()
+      ..addAll(writer.columns.map((c) => channelRates[c.channel]).nonNulls);
+    _rowSpacing = _activeRates.isEmpty
+        ? spacing
+        : Duration(
+            microseconds: (1000000 /
+                    _activeRates.reduce(
+                      (a, b) => a > b ? a : b,
+                    ))
+                .round());
   }
 
   /// Appends [snapshot] as a row - unless it comes before the next row is
@@ -106,15 +133,36 @@ class LogRecorder {
     final at = snapshot.timestamp;
     final due = _due;
     if (due != null && at.isBefore(due)) return;
-    if (spacing > Duration.zero) {
+    if (_rowSpacing > Duration.zero) {
       // On a steady beat, so jitter in when samples come does not slow the
       // rows - picked up again from here where samples come slower than it.
-      final next = (due ?? at).add(spacing);
-      _due = next.isAfter(at) ? next : at.add(spacing);
+      final next = (due ?? at).add(_rowSpacing);
+      _due = next.isAfter(at) ? next : at.add(_rowSpacing);
     }
 
     final first = _first ??= at;
-    sink.write(writer.row(snapshot, at.difference(first)));
+    if (channelRates.isNotEmpty) {
+      final refreshedRates = <int>{};
+      for (final rate in _activeRates) {
+        final interval = (Duration.microsecondsPerSecond / rate).round();
+        final next = _dueByRate[rate] ?? at;
+        if (at.isBefore(next)) continue;
+        final beats = at.difference(next).inMicroseconds ~/ interval + 1;
+        _dueByRate[rate] = next.add(Duration(microseconds: beats * interval));
+        refreshedRates.add(rate);
+      }
+      for (final column in writer.columns) {
+        final channel = column.channel;
+        if (refreshedRates.contains(channelRates[channel])) {
+          _heldValues[channel] = snapshot[channel];
+        }
+      }
+    }
+    sink.write(writer.row(
+      snapshot,
+      at.difference(first),
+      heldValues: channelRates.isEmpty ? null : _heldValues,
+    ));
     _rows++;
   }
 
@@ -159,6 +207,7 @@ class MslSinkFactory implements BlockSinkFactory {
     required this.probe,
     this.tune,
     this.spacing = Duration.zero,
+    this.channelRates = const {},
   });
 
   final IniDocument definition;
@@ -170,6 +219,7 @@ class MslSinkFactory implements BlockSinkFactory {
 
   final TuneState? tune;
   final Duration spacing;
+  final Map<String, int> channelRates;
 
   @override
   Future<BlockSink> open() async {
@@ -183,6 +233,7 @@ class MslSinkFactory implements BlockSinkFactory {
       definition: definition,
       constantResolver: resolve,
       spacing: spacing,
+      channelRates: channelRates,
     );
     await recorder.start(File(path), probe: decoder.decode(probe));
     return _MslSink(recorder, decoder);
