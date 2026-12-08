@@ -100,6 +100,23 @@ void main() {
     expect(connection.worker, isNull);
   });
 
+  test('remembers a successful network address across sessions', () async {
+    final container = containerFor();
+    final connection = container.read(connectionProvider.notifier);
+    final address = '127.0.0.1:$port';
+
+    await connection.connectToNetwork(' $address ');
+    expect(container.read(connectionProvider), isA<EcuConnected>());
+    await connection.disconnect();
+
+    final settingsFile = File('${storage.path}/settings.json');
+    await _waitFor(settingsFile.existsSync);
+    final saved = AppSettings.fromJson(
+      await JsonStore(() async => storage).read(AppSettingsController.path),
+    );
+    expect(saved.networkAddress, address);
+  });
+
   test('a log is written on the worker, a row per sample', () async {
     final container = containerFor();
     await connect(container);

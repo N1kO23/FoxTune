@@ -80,6 +80,13 @@ class ConnectionController extends Notifier<EcuConnectionState> {
         await library.find(identification),
         library,
       );
+      if (resolved is TcpEcuTransport) {
+        ref
+            .read(appSettingsProvider.notifier)
+            .update(
+              (settings) => settings.copyWith(networkAddress: port.address),
+            );
+      }
     } on Object catch (error) {
       await _teardown();
       state = EcuConnectionFailed(_describe(error), port: port);

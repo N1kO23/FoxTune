@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:foxtune_protocol/foxtune_protocol.dart' show EcuFamily;
 import 'package:foxtune_transport/foxtune_transport.dart';
 
+import '../app_settings/app_settings.dart';
 import '../app_settings/app_settings_screen.dart';
 import '../app_settings/wallpaper_background.dart';
 import '../autotune/autotune_controller.dart';
@@ -753,14 +754,21 @@ class _NetworkTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => ListTile(
     leading: const Icon(Icons.wifi),
     title: const Text('Network ECU'),
-    subtitle: const Text('ESP8266/ESP32 WiFi bridge over TCP'),
+    subtitle: Text(
+      ref.watch(appSettingsProvider.select((s) => s.networkAddress)) ??
+          'Connect over TCP',
+    ),
     trailing: const Icon(Icons.chevron_right),
     onTap: () async {
       final address = await showDialog<String>(
         context: context,
-        builder: (_) => const _AddressDialog(),
+        builder: (_) => _AddressDialog(
+          initialAddress:
+              ref.read(appSettingsProvider).networkAddress ??
+              '192.168.4.1:2000',
+        ),
       );
-      if (address == null || address.isEmpty) return;
+      if (!context.mounted || address == null || address.trim().isEmpty) return;
       await ref.read(connectionProvider.notifier).connectToNetwork(address);
     },
   );
@@ -781,14 +789,16 @@ class _OpenTuneTile extends ConsumerWidget {
 }
 
 class _AddressDialog extends StatefulWidget {
-  const _AddressDialog();
+  const _AddressDialog({required this.initialAddress});
+
+  final String initialAddress;
 
   @override
   State<_AddressDialog> createState() => _AddressDialogState();
 }
 
 class _AddressDialogState extends State<_AddressDialog> {
-  final _controller = TextEditingController(text: '192.168.4.1:2000');
+  late final _controller = TextEditingController(text: widget.initialAddress);
 
   @override
   void dispose() {

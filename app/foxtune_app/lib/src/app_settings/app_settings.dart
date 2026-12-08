@@ -28,6 +28,7 @@ class AppSettings {
     this.downloadDefinitionsFor = downloadable,
     this.keepScreenOn = true,
     this.baudRate = kSpeeduinoBaudRate,
+    this.networkAddress,
     this.delayAfterOpen = kDelayAfterPortOpen,
     this.liveDataRate = 30,
     this.logRate = 0,
@@ -90,6 +91,9 @@ class AppSettings {
   /// which sets its own.
   final int baudRate;
 
+  /// The last network endpoint that answered a connection handshake.
+  final String? networkAddress;
+
   /// How long a serial port is left to settle after opening, for a board that
   /// restarts as it opens. See [kDelayAfterPortOpen].
   final Duration delayAfterOpen;
@@ -134,6 +138,7 @@ class AppSettings {
     Set<EcuFamily>? downloadDefinitionsFor,
     bool? keepScreenOn,
     int? baudRate,
+    String? networkAddress,
     Duration? delayAfterOpen,
     int? liveDataRate,
     int? logRate,
@@ -150,6 +155,7 @@ class AppSettings {
         downloadDefinitionsFor ?? this.downloadDefinitionsFor,
     keepScreenOn: keepScreenOn ?? this.keepScreenOn,
     baudRate: baudRate ?? this.baudRate,
+    networkAddress: networkAddress ?? this.networkAddress,
     delayAfterOpen: delayAfterOpen ?? this.delayAfterOpen,
     liveDataRate: liveDataRate ?? this.liveDataRate,
     logRate: logRate ?? this.logRate,
@@ -180,6 +186,7 @@ class AppSettings {
     },
     'keepScreenOn': keepScreenOn,
     'baudRate': baudRate,
+    'networkAddress': ?networkAddress,
     'delayAfterOpenMs': delayAfterOpen.inMilliseconds,
     'liveDataRate': liveDataRate,
     'logRate': logRate,
@@ -222,6 +229,10 @@ class AppSettings {
       },
       keepScreenOn: flag(json['keepScreenOn']) ?? defaults.keepScreenOn,
       baudRate: within(json['baudRate'], 300, 4000000) ?? defaults.baudRate,
+      networkAddress: switch (json['networkAddress']) {
+        final String address when address.trim().isNotEmpty => address.trim(),
+        _ => null,
+      },
       delayAfterOpen: delayMs == null
           ? defaults.delayAfterOpen
           : Duration(milliseconds: delayMs),
@@ -254,6 +265,7 @@ class AppSettings {
       setEquals(other.downloadDefinitionsFor, downloadDefinitionsFor) &&
       other.keepScreenOn == keepScreenOn &&
       other.baudRate == baudRate &&
+      other.networkAddress == networkAddress &&
       other.delayAfterOpen == delayAfterOpen &&
       other.liveDataRate == liveDataRate &&
       other.logRate == logRate &&
@@ -271,6 +283,7 @@ class AppSettings {
     Object.hashAllUnordered(downloadDefinitionsFor),
     keepScreenOn,
     baudRate,
+    networkAddress,
     delayAfterOpen,
     liveDataRate,
     logRate,
