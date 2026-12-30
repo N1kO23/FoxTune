@@ -449,6 +449,78 @@ $constants
     });
   });
 
+  group('decimals', () {
+    // A definition says how many to show, which can be fewer than a value has.
+    final definition = IniParser().parse('''
+[MegaTune]
+signature = "speeduino 202504-dev"
+[Constants]
+endianness = little
+nPages     = 1
+pageSize   = 32
+page = 1
+  asLambda = bits,   U08, 0, [0:0], "AFR", "Lambda"
+  halves   = scalar, U08, 1, "%", 0.5, 0.0, 0.0, 100.0, 0
+  shown    = scalar, U08, 2, "s", 0.1, 0.0, 0.0, 25.5, 2
+  filter   = scalar, F32, 4, "", 1.0, 0.0, 0.0, 100.0, 0
+  targets  = array,  U08, 8, [3], "", { asLambda ? 1/147 : 1/10 }, 0, 0, 25, { asLambda ? 2 : 1 }
+''');
+
+    TuneState holding(Map<String, List<num>> raw) {
+      final tune = TuneState.empty(definition);
+      raw.forEach((name, values) {
+        final at = tune.locate(name)!;
+        for (final (i, value) in values.indexed) {
+          tune.writeRaw(at.page, at.field, value, i);
+        }
+      });
+      return tune;
+    }
+
+    List<String> written(TuneState tune, String name) =>
+        XmlDocument.parse(MsqCodec.encode(tune))
+            .findAllElements('constant')
+            .firstWhere((e) => e.getAttribute('name') == name)
+            .innerText
+            .trim()
+            .split(RegExp(r'\s+'));
+
+    test('are written as far as the value needs them', () {
+      final tune = holding({
+        'halves': [105],
+        'shown': [123],
+        'filter': [0.01],
+        'targets': [147, 130, 125],
+      });
+      expect(written(tune, 'halves'), ['52.5']);
+      expect(written(tune, 'filter'), ['0.01']);
+      // Digits given as a formula read as none.
+      expect(written(tune, 'targets'), ['14.7', '13', '12.5']);
+      expect(written(tune, 'shown'), ['12.30'],
+          reason: 'never fewer than the definition shows');
+
+      tune.writeBits(1, tune.locate('asLambda')!.field as IniBitsField, 1);
+      expect(written(tune, 'targets'), ['1', '0.8844', '0.8503']);
+    });
+
+    test('are enough to load every value back as it was', () {
+      for (final asLambda in [0, 1]) {
+        for (var raw = 0; raw < 256; raw++) {
+          final tune = holding({
+            'asLambda': [asLambda],
+            'halves': [raw],
+            'shown': [raw],
+            'filter': [raw / 7],
+            'targets': [raw, 255 - raw, raw ~/ 2],
+          });
+          final restored = TuneState.empty(definition);
+          MsqCodec.decode(MsqCodec.encode(tune), restored);
+          expect(restored.page(1), tune.page(1), reason: 'raw $raw');
+        }
+      }
+    });
+  });
+
   group('against the real definition', () {
     late IniDocument real;
 

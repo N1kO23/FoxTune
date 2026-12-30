@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:foxtune_ini/foxtune_ini.dart';
 import 'package:xml/xml.dart';
 
@@ -156,8 +158,7 @@ abstract final class MsqCodec {
         final translate = resolver.valueOf(field.translate);
         if (raw == null || scale == null || translate == null) return;
         final digits = field.digits ?? 0;
-        final value =
-            scaledFromRaw(raw, scale, translate).toStringAsFixed(digits);
+        final value = _number(raw, field.type, digits, scale, translate);
         out.writeln('<$elementName digits="$digits" '
             'name="${_attr(field.name)}"'
             '${field.units.isEmpty ? '' : ' units="${_attr(field.units)}"'}>'
@@ -180,10 +181,10 @@ abstract final class MsqCodec {
           out.write('        ');
           for (var c = 0; c < columns; c++) {
             final raw = tune.readRaw(page, field, r * columns + c);
-            final value =
-                raw == null ? 0.0 : scaledFromRaw(raw, scale, translate);
             out
-              ..write(value.toStringAsFixed(digits))
+              ..write(raw == null
+                  ? 0.0.toStringAsFixed(digits)
+                  : _number(raw, field.type, digits, scale, translate))
               ..write(' ');
           }
           out.writeln();
@@ -191,6 +192,34 @@ abstract final class MsqCodec {
         out.writeln('      </$elementName>');
     }
   }
+
+  /// [raw] in engineering units, to [digits] decimals or as many more as it
+  /// takes to read the same [raw] back: the very same float, or a whole number
+  /// to within a hundredth.
+  ///
+  /// [digits] is how many the definition shows, which can be fewer than the
+  /// value has: Speeduino's 52.5 % of boost duty shows as 53. And rusEFI gives
+  /// those of its target table as a formula, which reads as none, so 14.7 AFR
+  /// would be saved as 15. TunerStudio writes values out in full too.
+  static String _number(
+      num raw, IniDataType type, int digits, double scale, double translate) {
+    final value = scaledFromRaw(raw, scale, translate);
+    // A scale with nothing to work it out from, such as `{ 0.1 / stoich }`
+    // before stoich is set, leaves no value to keep.
+    if (!value.isFinite || scale == 0) return value.toStringAsFixed(digits);
+
+    for (var decimals = digits; decimals <= 20; decimals++) {
+      final text = value.toStringAsFixed(decimals);
+      final back = rawFromScaled(double.parse(text), scale, translate);
+      if (type.isFloat ? _asFloat32(back) == raw : (back - raw).abs() < 0.01) {
+        return text;
+      }
+    }
+    return '$value';
+  }
+
+  /// [value] as an `F32` stores it.
+  static double _asFloat32(double value) => (Float32List(1)..[0] = value).first;
 
   /// Escapes a value for use inside a double-quoted attribute.
   static String _attr(String value) => value
