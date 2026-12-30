@@ -1,0 +1,14 @@
+<msq xmlns="http://www.msefi.com/:msq">
+  <versionInfo signature="epicEFI test"/>
+  <page number="1" size="32">
+    <constant name="veRpmBins">1000 3000</constant>
+    <constant name="veLoadBins">20 68</constant>
+    <constant name="veTable">50.01 60.02 70.03 80.04</constant>
+    <constant name="lambdaRpmBins">1000 3000</constant>
+    <constant name="lambdaLoadBins">20 68</constant>
+    <constant name="lambdaTable" units="afr">14.6 14.7 13.5 13.6</constant>
+    <constant name="enableAemXSeries">"true"</constant>
+    <constant name="ltft_correctionEnabled">"false"</constant>
+    <constant name="testBias">1.234567</constant>
+  </page>
+</msq>

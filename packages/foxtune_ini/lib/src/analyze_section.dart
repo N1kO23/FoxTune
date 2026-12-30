@@ -16,6 +16,7 @@ class AnalyzeCollector {
   String? _activeCondition;
   List<String> _lambdaTargetTables = const [];
   final List<IniAnalyzeFilter> _filters = [];
+  bool _complete = false;
 
   /// The parsed section, or `null` when the file declares none.
   IniVeAnalyze? get result {
@@ -34,13 +35,20 @@ class AnalyzeCollector {
 
   /// Feeds one `key = value` line.
   void add(String key, String value) {
+    if (_complete) return;
     switch (key) {
       case 'veAnalyzeMap':
         // The first declaration counts. The `#if LAMBDA` branch not in use is
         // already gone, so any that follow name other tables a tuner could
         // pick: epicEFI lists its main VE table, then its switched, MAF and
         // idle ones.
-        if (_table?.isNotEmpty ?? false) return;
+        if (_table?.isNotEmpty ?? false) {
+          // A run of adjacent declarations can share one trailing block.
+          // Once the first map has its own block, later filters and targets
+          // belong to other maps, even when their names are the same.
+          _complete = _filters.isNotEmpty || _lambdaTargetTables.isNotEmpty;
+          return;
+        }
         final tokens = splitTopLevel(value);
         _table = tokens.isNotEmpty ? unquote(tokens[0]) : null;
         _targetTable = tokens.length > 1 ? unquote(tokens[1]) : '';

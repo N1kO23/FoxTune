@@ -537,6 +537,13 @@ follow a firmware release. Whether readings are AFR or lambda is taken from the 
 units, since rusEFI calls its channel `veAnalyzeAfrLambda1` either way; and the target is read
 at the target table's own load, which on rusEFI can differ from the VE table's.
 
+**epicEFI.** Live autotuning and log replay support the main VE map (`veTableTbl`)
+with a matching definition. FoxTune uses the filters declared for that map. The
+switched, MAF and idle maps are outside this support. Record both load channels
+(`veTableYAxis` and `afrTableYAxis`), running VE (`veValue`), bank one trim
+(`stftCorrection1`), the mixture (`lambdaValue` or `afrGasolineScale`) and all
+filter inputs at the fastest rate.
+
 Two filters are FoxTune's own. Exhaust gas takes time to reach the sensor, so a reading describes
 combustion that already happened; a sample taken mid-transition would be credited to whichever
 cell the engine has moved into. The operating point must hold still for a settling time before
@@ -589,6 +596,10 @@ Table since changed and Send to ECU only against the simulator so far - over a r
 where a session with Send to ECU brought a cell to within 3% with nothing burned - not yet
 on a real ECU.
 
+The epicEFI checks used an MRE F4 definition, a saved tune and recorded engine
+data in both AFR and lambda. Live corrections and RAM writes were tested on a
+local simulator. Verification on a running epicEFI engine is still open.
+
 ### Replaying a log
 
 A drive already logged can tune the table too - a FoxTune log, or a text `.msl` from TunerStudio
@@ -626,6 +637,12 @@ FoxTune reads and writes TunerStudio `.msq` files. Values are matched **by name*
 offset, so a tune saved from a different firmware version loads whatever still applies and
 reports the rest rather than silently shifting everything. A signature mismatch has to be
 confirmed explicitly.
+
+For files identified as epicEFI, FoxTune keeps bins and table rows in the ECU's
+ascending order. It also recognises older FoxTune exports with descending VE RPM
+bins. When the file declares AFR or lambda units on the target table, FoxTune
+converts them to the definition's display scale. Check the units before using
+a file that omits them.
 
 Loading a `.msq` only changes the in-memory tune. Nothing reaches the ECU until you burn, so
 the guard rails below stay in one place.

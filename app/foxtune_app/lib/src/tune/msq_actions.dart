@@ -149,11 +149,8 @@ abstract final class MsqActions {
         : 'Loaded ${outcome.applied} values; '
               '${outcome.skipped.length} skipped, '
               '${outcome.unknown.length} unrecognised.',
-    // Said, because a tuner comparing against the file would otherwise see
-    // every temperature changed.
     if (outcome.converted.isNotEmpty)
-      '${outcome.converted.length} were saved in the other temperature '
-          'scale, and converted.',
+      'Converted ${outcome.converted.length} to the definition’s units.',
   ].join(' ');
 }
 

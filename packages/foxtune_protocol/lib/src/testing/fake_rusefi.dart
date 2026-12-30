@@ -196,8 +196,10 @@ class FakeRusEfi extends FakeTsEcu {
       'lambdaValue': afr / 14.7,
       'targetAFR': target,
       'targetLambda': target / 14.7,
-      // The closed-loop trim, 100-based, which is what autotuning reads.
+      // rusEFI reads the factor directly. epicEFI adds 100 to the bank
+      // correction, which is expressed as a signed percentage.
       'Gego': sample['egoCorrection'] ?? 100,
+      'stftCorrection1': (sample['egoCorrection'] ?? 100) - 100,
       'veValue': sample['VE1'] ?? 0,
       'actualLastInjection': sample['pulseWidth'] ?? 0,
       'injectorDutyCycle': sample['dutyCycle'] ?? 0,

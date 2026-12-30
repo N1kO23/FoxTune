@@ -194,6 +194,9 @@ class TunedEngineSimulation extends EngineSimulation {
     // An exact match first: "MAP" and "IMAP/EMAP" both contain "map", and
     // picking the wrong one changes what the load axis means.
     var index = options.indexOf(label);
+    // The corresponding epicEFI switches use boolean labels.
+    if (index < 0 && label == 'yes') index = options.indexOf('true');
+    if (index < 0 && label == 'no') index = options.indexOf('false');
     if (index < 0) index = options.indexWhere((o) => o.contains(label));
     if (index >= 0) setting.setOptionIndex(index);
   }

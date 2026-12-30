@@ -9,10 +9,60 @@ library;
 
 import 'package:foxtune_ini/foxtune_ini.dart';
 
+import '../epicefi.dart';
 import '../setting_view.dart';
 import '../table_view.dart';
 import '../tune_state.dart';
 import '../value_resolver.dart';
+
+/// epicEFI shares rusEFI's handshake. Only its main VE map, with a separate
+/// target load and a percentage trim from bank one, has been checked.
+bool hasEpicEfiMainMap(IniDocument definition) {
+  final config = definition.veAnalyze;
+  if (config == null || config.table != 'veTableTbl') return false;
+  final table = definition.tableNamed(config.table);
+  final target = definition.tableNamed(config.targetTable);
+  if (table?.zBins != 'veTable' ||
+      table?.xBins != (constant: 'veRpmBins', channel: 'RPMValue') ||
+      table?.yBins != (constant: 'veLoadBins', channel: 'veTableYAxis') ||
+      target?.zBins != 'lambdaTable' ||
+      target?.xBins != (constant: 'lambdaRpmBins', channel: 'RPMValue') ||
+      target?.yBins != (constant: 'lambdaLoadBins', channel: 'afrTableYAxis')) {
+    return false;
+  }
+
+  final field = definition.constants.findField('lambdaTable')?.field;
+  if (field is! IniArrayField) return false;
+  final expected = switch (field.units.toLowerCase()) {
+    'afr' => ('afrTableTbl', 'afrGasolineScale'),
+    'lambda' => ('lambdaTableTbl', 'lambdaValue'),
+    _ => null,
+  };
+  if ((config.targetTable, config.measuredChannel) != expected) return false;
+
+  final outputs = definition.outputChannels;
+  final ego = outputs.computedNamed(config.egoCorrectionChannel);
+  final trim = outputs.channelNamed('stftCorrection1');
+  if (trim is! IniScalarField ||
+      trim.scale.literalValue != 100 ||
+      trim.translate.literalValue != -1 ||
+      ego?.expression.replaceAll(RegExp(r'\s+'), '') != '100+stftCorrection1') {
+    return false;
+  }
+  final filters = {for (final f in config.channelFilters) f.channel};
+  return filters.containsAll(
+        const ['RPMValue', 'coolant', 'deltaTps', 'VBatt', 'TPSValue'],
+      ) &&
+      {
+        ...filters,
+        'veTableYAxis',
+        'afrTableYAxis',
+        'veValue',
+        config.measuredChannel,
+      }.every((name) => outputs.channelNamed(name) is IniScalarField) &&
+      definition.constants.findField('ltft_correctionEnabled')?.field
+          is IniBitsField;
+}
 
 /// The first reason [config] must not be autotuned on [tune], or `null`.
 String? autotuneSetupProblem({
@@ -25,7 +75,43 @@ String? autotuneSetupProblem({
     _unreadableFilter(config) ??
     _sensorProblem(tune, resolver) ??
     _displayUnitAxes(tune, resolver, [table, target]) ??
-    _longTermTrims(tune, resolver);
+    _longTermTrims(tune, resolver) ??
+    _epicEfiTables(table, target);
+
+/// Both epicEFI displays store the same bytes. An AFR file read as lambda
+/// can saturate the whole table at 255/147, inside the generic sanity check
+/// but beyond epicEFI's 0.6 to 1.5 lambda range. Allow for one half step.
+String? _epicEfiTables(TableView table, TableView target) {
+  if (!isEpicEfi(table.tune.definition.identity.signature)) return null;
+  for (final view in [table, target]) {
+    // The editor can display descending bins in ascending order. The ECU
+    // needs both axes ascending in memory, including after an MSQ import.
+    if (view.xReversed ||
+        view.yReversed ||
+        !view.isXAxisAscending ||
+        !view.isYAxisAscending ||
+        view.xAt(0) == view.xAt(view.columns - 1) ||
+        view.yAt(0) == view.yAt(view.rows - 1)) {
+      return 'The epicEFI VE and target tables need ascending axes.';
+    }
+  }
+  final scale = target.zUnits.toLowerCase() == 'afr' ? 14.7 : 1.0;
+  final margin = target.zStep / 2;
+  for (var row = 0; row < target.rows; row++) {
+    for (var column = 0; column < target.columns; column++) {
+      final value = target.valueAt(row, column);
+      if (value == null ||
+          !value.isFinite ||
+          value < 0.6 * scale - margin ||
+          value > 1.5 * scale + margin) {
+        return 'The epicEFI target table has values outside 0.6 to 1.5 '
+            'lambda. Check that the tune and definition agree on AFR or '
+            'lambda before autotuning.';
+      }
+    }
+  }
+  return null;
+}
 
 /// Refuses a filter that was declared but could not be read.
 ///
@@ -35,7 +121,7 @@ String? _unreadableFilter(IniVeAnalyze config) {
   for (final filter in config.channelFilters) {
     if (filter.channel.isEmpty ||
         filter.operator == null ||
-        filter.value == null) {
+        filter.value?.isFinite != true) {
       return 'The definition\'s "${filter.displayLabel}" filter could not be '
           'read, so it would never reject a sample. Autotuning stays off '
           'rather than run without it.';
@@ -78,12 +164,22 @@ String? _sensorProblem(TuneState tune, TuneValueResolver resolver) {
       afr1 == null ||
       v2 == null ||
       afr2 == null) {
+    if (isEpicEfi(tune.definition.identity.signature)) {
+      return 'The epicEFI definition does not provide enough information '
+          'to check the O2 sensor.';
+    }
     // A definition that does not describe the sensor cannot be checked, and
     // refusing on that basis would block firmware this simply knows less
     // about.
     return null;
   }
 
+  if (isEpicEfi(tune.definition.identity.signature) &&
+      (input.optionLabel == null ||
+          input.optionLabel == 'INVALID' ||
+          ![v1, v2, afr1, afr2].every((v) => v.isFinite))) {
+    return 'The epicEFI analog O2 input or its calibration is invalid.';
+  }
   if (input.optionLabel?.toUpperCase() == 'NONE') {
     return 'No O2 sensor input is set up - neither a CAN wideband nor an '
         'analog input - so there is no mixture reading to tune against.';
@@ -165,7 +261,12 @@ String? _displayUnitAxes(
 /// likely lean, as soon as they are reset.
 String? _longTermTrims(TuneState tune, TuneValueResolver resolver) {
   const name = 'ltft_correctionEnabled';
-  if (!_isOn(SettingView.of(tune, name, resolver: resolver))) return null;
+  final setting = SettingView.of(tune, name, resolver: resolver);
+  if (isEpicEfi(tune.definition.identity.signature) &&
+      setting?.optionIndex == null) {
+    return 'The epicEFI long-term fuel trim setting cannot be read.';
+  }
+  if (!_isOn(setting)) return null;
   return 'Long-term fuel trims are applied on top of the VE table, and '
       'autotuning cannot see them. Turn off '
       '"${_dialogLabel(tune.definition, name)}" to autotune.';

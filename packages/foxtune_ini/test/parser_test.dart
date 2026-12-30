@@ -399,6 +399,24 @@ page = 1
     expect(analyze.filters, hasLength(1));
   });
 
+  test('keeps the first VE map’s own targets and filters together', () {
+    final analyze = IniParser().parse('''
+[VeAnalyze]
+  veAnalyzeMap = veTableTbl, lambdaTableTbl, lambdaValue, ego, { 1 }
+  lambdaTargetTables = lambdaTableTbl, afrTSCustom
+  filter = minClt, "Minimum CLT", coolant, <, 60, , true
+  filter = std_Custom
+  veAnalyzeMap = idleVeTableTbl, idleTarget, lambdaValue, ego, { 0 }
+  lambdaTargetTables = idleTarget
+  filter = minClt, "Minimum CLT", coolant, <, 75, , true
+  filter = idleOnly, "Idle", idle, =, 0, , true
+''').veAnalyze!;
+    expect(analyze.table, 'veTableTbl');
+    expect(analyze.lambdaTargetTables, ['lambdaTableTbl', 'afrTSCustom']);
+    expect(analyze.filters.map((f) => f.id), ['minClt', 'std_Custom']);
+    expect(analyze.filters.first.value, 60);
+  });
+
   group('autotune filters', () {
     IniAnalyzeFilter filter(String line) => IniParser()
         .parse('[VeAnalyze]\n'

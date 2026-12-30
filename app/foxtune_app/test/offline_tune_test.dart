@@ -358,6 +358,26 @@ void main() {
     });
   });
 
+  testWidgets('offers replay for the epicEFI main VE map', (tester) async {
+    const path = '../../packages/foxtune_ini/test/fixtures/epicefi_autotune';
+    final epic = IniParser().parse(File('$path.ini').readAsStringSync());
+    final tune = TuneState.empty(epic);
+    MsqCodec.decode(File('$path.msq').readAsStringSync(), tune);
+    final container = ProviderContainer(
+      overrides: overrides(_Connection(const EcuDisconnected())),
+    );
+    addTearDown(container.dispose);
+    container.read(offlineTuneProvider.notifier).open(tune, 'test.msq');
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: Scaffold(body: OfflineAutotunePane())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Replay a log'), findsOneWidget);
+  });
+
   for (final signature in [
     'MS3 Format 0566.05',
     'epicEFI master.2026.09.11.uaefi.123456789',

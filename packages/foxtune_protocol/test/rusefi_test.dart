@@ -82,7 +82,10 @@ void main() {
 
   test('reads live data larger than one transfer, and decodes it', () async {
     client.useDefinition(doc);
-    ecu.simulateEngine();
+    // At time zero the trim is neutral. Hold that instant across all three
+    // reads so the simulation clock cannot change it between transfers.
+    final engine = EngineSimulation();
+    ecu.writeEngineSample(engine, engine.conditionsAt(0));
     final size = doc.outputChannels.blockSize!;
     final block = await client.readRealtime(count: size);
     expect(block, hasLength(size));
@@ -100,6 +103,7 @@ void main() {
     expect(snapshot['afrGasolineScale'],
         closeTo(snapshot['lambdaValue']! * 14.7, 0.01));
     expect(snapshot['Gego'], closeTo(100, 0.01));
+    expect(snapshot['stftCorrection1'], closeTo(0, 0.01));
     expect(snapshot['veTableYAxis'], closeTo(snapshot['MAPValue']!, 0.01));
   });
 

@@ -1,5 +1,6 @@
 import 'package:foxtune_ini/foxtune_ini.dart';
 
+import '../epicefi.dart';
 import '../table_view.dart';
 import '../tune_state.dart';
 import '../value_resolver.dart';
@@ -134,6 +135,16 @@ class VeAutotuner {
     required double stoich,
   }) : _stoich = stoich;
 
+  /// Requires the checked main map for epicEFI, even for offline replay.
+  /// A connected epicEFI must also match the loaded definition.
+  static bool supportsDefinition(IniDocument definition, {String? signature}) {
+    final expected = definition.identity.signature;
+    if (!isEpicEfi(expected) && !isEpicEfi(signature)) return true;
+    return isEpicEfi(expected) &&
+        (signature == null || definition.matchesSignature(signature)) &&
+        hasEpicEfiMainMap(definition);
+  }
+
   /// Builds a tuner, or returns why one cannot be built.
   ///
   /// [tune] supplies the tables; [permission] is the same gate every other
@@ -152,6 +163,16 @@ class VeAutotuner {
         tuner: null,
         readiness: const AutotuneReadiness.blocked(
           'This definition does not describe VE autotuning.',
+        ),
+      );
+    }
+
+    if (!supportsDefinition(definition)) {
+      return (
+        tuner: null,
+        readiness: const AutotuneReadiness.blocked(
+          'Autotuning needs the epicEFI main VE map, its target, filters '
+          'and bank one fuel trim.',
         ),
       );
     }
@@ -259,6 +280,8 @@ class VeAutotuner {
   final AutotuneMode mode;
 
   final double _stoich;
+  late final bool _epicEfi =
+      isEpicEfi(table.tune.definition.identity.signature);
 
   final Map<({int row, int column}), AutotuneCell> _cells = {};
   final Map<String, CompiledExpression?> _compiled = {};
@@ -377,7 +400,7 @@ class VeAutotuner {
 
     final x = read(xChannel);
     final y = read(yChannel);
-    if (x == null || y == null) {
+    if (x == null || y == null || !x.isFinite || !y.isFinite) {
       return AutotuneOutcome.unusable(
         'Waiting for $xChannel and $yChannel from the ECU.',
       );
@@ -433,7 +456,7 @@ class VeAutotuner {
     // table's reading would look the target up at the wrong load.
     final tx = _targetAxis(target.table.xBins.channel, xChannel, x, read);
     final ty = _targetAxis(target.table.yBins.channel, yChannel, y, read);
-    if (tx == null || ty == null) {
+    if (tx == null || ty == null || !tx.isFinite || !ty.isFinite) {
       return AutotuneOutcome.unusable(
         'Waiting for ${target.table.xBins.channel} and '
         '${target.table.yBins.channel} from the ECU.',
@@ -462,6 +485,11 @@ class VeAutotuner {
     // that much, even though the measurement looks on target. Folding the trim
     // in tunes the table rather than fighting the correction.
     final trim = read(config.egoCorrectionChannel);
+    if (_epicEfi && (trim == null || !trim.isFinite || trim <= 0)) {
+      return AutotuneOutcome.unusable(
+        'Waiting for a valid ${config.egoCorrectionChannel} reading.',
+      );
+    }
     final egoFactor = trim == null || trim <= 0 ? 1.0 : trim / 100.0;
 
     final ratio = (measuredLambda / targetLambda) * egoFactor;
@@ -495,7 +523,7 @@ class VeAutotuner {
   /// says which table it describes.
   AutotuneOutcome? _runningVeCheck(AnalyzeSample read, double x, double y) {
     double? running;
-    for (final channel in runningVeChannels) {
+    for (final channel in _epicEfi ? const ['veValue'] : runningVeChannels) {
       running = read(channel);
       if (running != null) break;
     }
@@ -554,8 +582,12 @@ class VeAutotuner {
     if (operator == null || threshold == null) return null;
 
     final value = read(filter.channel);
-    // A channel this ECU does not report cannot condemn a sample. Rejecting
-    // on it would stop autotuning entirely on firmware that omits it.
+    // The checked epicEFI map declares every filter input. Other firmware
+    // can name filters on channels it never reports.
+    if (_epicEfi && (value == null || !value.isFinite)) {
+      return AutotuneOutcome.rejected(filter,
+          detail: 'Waiting for ${filter.channel} from the ECU.');
+    }
     if (value == null) return null;
 
     final blocks = switch (operator) {

@@ -1,6 +1,7 @@
 import 'package:foxtune_ini/foxtune_ini.dart';
 import 'package:xml/xml.dart';
 
+import 'epicefi.dart';
 import 'temperature_scale.dart';
 import 'tune_state.dart';
 import 'value_resolver.dart';
@@ -32,8 +33,7 @@ class MsqImportResult {
   /// Usually a tune from a different firmware version.
   final List<String> unknown;
 
-  /// Temperatures saved in the other scale from the one the loaded definition
-  /// reads, converted on the way in, by name.
+  /// Values saved in different units, converted on the way in, by name.
   ///
   /// A tune saved in Fahrenheit holds 212 where a Celsius definition means
   /// 100. Written as they stand, those values would be wrong by a factor and
@@ -67,9 +67,8 @@ class MsqException implements Exception {
 /// including expression-based scales.
 ///
 /// Two-dimensional tables are written in ascending-axis order, lowest Y first,
-/// which is what TunerStudio writes - not display order. Firmware storage has
-/// row 0 at Y-Max, so rows invert on the way in and out; columns do not, since
-/// both the file and storage run ascending-X.
+/// which is what TunerStudio writes. Speeduino stores row 0 at Y-Max.
+/// epicEFI stores the bins and rows in file order.
 abstract final class MsqCodec {
   /// Namespace TunerStudio writes on the root element.
   static const String namespace = 'http://www.msefi.com/:msq';
@@ -127,6 +126,20 @@ abstract final class MsqCodec {
     TuneState tune,
     TuneValueResolver resolver,
   ) {
+    final epic = isEpicEfi(tune.definition.identity.signature);
+
+    // epicEFI's display precision can hide real steps in the stored value.
+    // Saving a tune after one VE edit must leave the other cells alone.
+    String number(num raw, double scale, double translate, int digits) {
+      final value = scaledFromRaw(raw, scale, translate);
+      final text = value.toStringAsFixed(digits);
+      if (!epic || scale == 0 || !value.isFinite) return text;
+      final restored = rawFromScaled(double.parse(text), scale, translate);
+      if (!restored.isFinite) return value.toString();
+      if (raw is int ? restored.round() == raw : restored == raw) return text;
+      return value.toString();
+    }
+
     switch (field) {
       case IniBitsField():
         final value = tune.readBits(page, field);
@@ -143,8 +156,7 @@ abstract final class MsqCodec {
         final translate = resolver.valueOf(field.translate);
         if (raw == null || scale == null || translate == null) return;
         final digits = field.digits ?? 0;
-        final value =
-            scaledFromRaw(raw, scale, translate).toStringAsFixed(digits);
+        final value = number(raw, scale, translate, digits);
         out.writeln('<$elementName digits="$digits" '
             'name="${_attr(field.name)}"'
             '${field.units.isEmpty ? '' : ' units="${_attr(field.units)}"'}>'
@@ -162,18 +174,16 @@ abstract final class MsqCodec {
         out.writeln('<$elementName cols="$columns" digits="$digits" '
             'name="${_attr(field.name)}" rows="$rows"'
             '${field.units.isEmpty ? '' : ' units="${_attr(field.units)}"'}>');
-        // Ascending-axis order, which is how TunerStudio writes arrays -
-        // lowest Y first, not display order. Storage runs the other way (row 0
-        // is Y-Max), hence the reverse iteration.
-        for (var r = rows - 1; r >= 0; r--) {
+        for (var row = 0; row < rows; row++) {
+          final r = epic ? row : rows - 1 - row;
           out.write('        ');
           for (var c = 0; c < columns; c++) {
             final index = field.isTable ? r * columns + c : r;
             final raw = tune.readRaw(page, field, index);
-            final value =
-                raw == null ? 0.0 : scaledFromRaw(raw, scale, translate);
             out
-              ..write(value.toStringAsFixed(digits))
+              ..write(raw == null
+                  ? 0.0.toStringAsFixed(digits)
+                  : number(raw, scale, translate, digits))
               ..write(' ');
           }
           out.writeln();
@@ -249,6 +259,8 @@ abstract final class MsqCodec {
     }
 
     final resolver = TuneValueResolver(into);
+    final epic = isEpicEfi(expected);
+    final reverseRows = !epic || _reversedEpicEfiFile(root);
     var applied = 0;
     final skipped = <String>[];
     final unknown = <String>[];
@@ -265,10 +277,11 @@ abstract final class MsqCodec {
         continue;
       }
 
-      final convert =
-          _temperatureConversion(element.getAttribute('units'), located.field);
+      final convert = _conversion(element.getAttribute('units'), located.field,
+          epicEfi: epic);
       final ok = _applyField(into, located.page, located.field,
-          element.innerText, resolver, convert);
+          element.innerText, resolver, convert,
+          reverseRows: reverseRows);
       if (ok) {
         applied++;
         if (convert != null) converted.add(name);
@@ -286,16 +299,45 @@ abstract final class MsqCodec {
     );
   }
 
-  /// How to bring a value saved in [savedUnits] into [field]'s units, where
-  /// the two are different temperature scales; `null` where nothing needs
-  /// converting.
-  static double Function(double)? _temperatureConversion(
-      String? savedUnits, IniField field) {
+  /// Older FoxTune exports from an epicEFI board reversed every array.
+  /// Its main RPM bins run strictly upwards on the ECU.
+  static bool _reversedEpicEfiFile(XmlElement root) {
+    final info = root.findElements('versionInfo').firstOrNull;
+    if (info == null ||
+        info.getAttribute('firmwareInfo') != info.getAttribute('signature')) {
+      return false;
+    }
+    for (final element in root.findAllElements('constant')) {
+      if (element.getAttribute('name') != 'veRpmBins') continue;
+      final bins = element.innerText.trim().split(RegExp(r'\s+'));
+      var previous = double.infinity;
+      for (final token in bins) {
+        final value = double.tryParse(token);
+        if (value == null || !value.isFinite || value >= previous) return false;
+        previous = value;
+      }
+      return bins.length > 1;
+    }
+    return false;
+  }
+
+  /// Convert only when the file declares its units.
+  static double Function(double)? _conversion(
+      String? savedUnits, IniField field,
+      {required bool epicEfi}) {
     final units = switch (field) {
       IniScalarField(:final units) || IniArrayField(:final units) => units,
       IniBitsField() => null,
     };
     if (savedUnits == null || units == null) return null;
+    if (epicEfi && field.name == 'lambdaTable') {
+      // epicEFI's AFR display is always gasoline scaled.
+      return switch ((savedUnits.toLowerCase(), units.toLowerCase())) {
+        ('lambda', 'afr') => (value) => value * 14.7,
+        ('afr', 'lambda') => (value) => value / 14.7,
+        _ => null,
+      };
+    }
     final from = TemperatureScale.of(savedUnits);
     final to = TemperatureScale.of(units);
     if (from == null || to == null || from == to) return null;
@@ -305,7 +347,8 @@ abstract final class MsqCodec {
   }
 
   static bool _applyField(TuneState tune, int page, IniField field, String text,
-      TuneValueResolver resolver, double Function(double)? convert) {
+      TuneValueResolver resolver, double Function(double)? convert,
+      {required bool reverseRows}) {
     switch (field) {
       case IniBitsField():
         final label = text.trim().replaceAll('"', '');
@@ -343,14 +386,12 @@ abstract final class MsqCodec {
         if (numbers.any((n) => n == null)) return false;
 
         final columns = field.isTable ? field.shape[1] : 1;
-        final rows = field.isTable ? field.shape[0] : field.shape[0];
+        final rows = field.shape[0];
         if (numbers.length != rows * columns) return false;
 
         for (var r = 0; r < rows; r++) {
           for (var c = 0; c < columns; c++) {
-            // The file is in ascending-axis order and storage is descending,
-            // so rows invert. Columns do not: both run ascending-X.
-            final source = (rows - 1 - r) * columns + c;
+            final source = (reverseRows ? rows - 1 - r : r) * columns + c;
             final index = field.isTable ? r * columns + c : r;
             final saved = numbers[source]!;
             final value = convert == null ? saved : convert(saved);

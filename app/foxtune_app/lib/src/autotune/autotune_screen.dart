@@ -16,9 +16,8 @@ import 'log_replay_screen.dart';
 /// VE autotuning.
 ///
 /// Compares what the engine actually ran against the target table and moves
-/// the VE cells that are wrong. Corrections land in the loaded tune as they
-/// are earned; **nothing reaches the ECU until Burn**, which is the same gate
-/// every other edit passes through.
+/// the VE cells that are wrong. Corrections stay in the loaded tune unless
+/// the user enables Send to ECU or explicitly burns the changes.
 class AutotuneScreen extends ConsumerWidget {
   const AutotuneScreen({super.key, required this.connection});
 
@@ -35,12 +34,8 @@ class AutotuneScreen extends ConsumerWidget {
       data: (tune) {
         if (tune == null) return const _Message(text: 'No tune loaded.');
         final ecu = connection.identification;
-        if (!_checkedOn(ecu.family, ecu.signature)) {
-          return const _Message(
-            text:
-                'Autotune is not yet available for this ECU. It has been '
-                'built and checked against Speeduino and rusEFI.',
-          );
+        if (!_checkedOn(ecu.family, ecu.signature, tune)) {
+          return _unavailable;
         }
         if (connection.definition?.veAnalyze == null) {
           return const _Message(
@@ -68,18 +63,17 @@ class AutotuneScreen extends ConsumerWidget {
   }
 }
 
-/// Whether autotuning has been checked on the firmware [signature] names.
-///
-/// Another firmware's definition may describe autotuning too, but its filters,
-/// channels and sensor settings have only been checked for Speeduino and
-/// rusEFI. Offering it unchecked would mean correcting a fuel table on trust.
-///
-/// epicEFI is in rusEFI's family because the two share a handshake, but its
-/// definition is its own. Builds up to at least August 2026 sign as rusEFI and
-/// cannot be told apart here.
-bool _checkedOn(EcuFamily family, String signature) =>
+const _unavailable = _Message(
+  text:
+      'Autotune is not yet available for this firmware and definition. '
+      'Supported setups include Speeduino, rusEFI and the epicEFI main VE '
+      'map with a matching definition.',
+);
+
+/// epicEFI shares rusEFI's handshake but needs its own definition check.
+bool _checkedOn(EcuFamily family, String signature, TuneState tune) =>
     family != EcuFamily.other &&
-    !signature.trim().toLowerCase().startsWith('epicefi');
+    VeAutotuner.supportsDefinition(tune.definition, signature: signature);
 
 /// Whether corrections to [tune]'s VE table can go to the ECU's RAM as they
 /// are made: whether the definition declares a write for its page.
@@ -101,12 +95,8 @@ class OfflineAutotunePane extends ConsumerWidget {
     final tune = ref.watch(tuneProvider).value;
     if (tune == null) return const _Message(text: 'No tune loaded.');
     final signature = tune.definition.identity.signature ?? '';
-    if (!_checkedOn(EcuFamily.of(signature), signature)) {
-      return const _Message(
-        text:
-            'Autotune is not yet available for this firmware. It has been '
-            'built and checked against Speeduino and rusEFI.',
-      );
+    if (!_checkedOn(EcuFamily.of(signature), signature, tune)) {
+      return _unavailable;
     }
     if (tune.definition.veAnalyze == null) {
       return const _Message(

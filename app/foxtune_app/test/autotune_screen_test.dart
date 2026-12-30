@@ -309,7 +309,7 @@ void main() {
     expect(find.text('Start autotune'), findsNothing);
   });
 
-  testWidgets('is not offered for epicEFI, though it connects as rusEFI', (
+  testWidgets('refuses an epicEFI connected with a different definition', (
     tester,
   ) async {
     await pumpAutotune(

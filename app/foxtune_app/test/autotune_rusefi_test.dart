@@ -112,7 +112,11 @@ void main() {
     // One mixture, on both of the channels rusEFI reports it on.
     put('afrGasolineScale', afr);
     put('lambdaValue', afr / 14.7);
-    put('Gego', 100);
+    if (channels.channelNamed('Gego') != null) {
+      put('Gego', 100);
+    } else {
+      put('stftCorrection1', 0);
+    }
     put(
       'veValue',
       TableView.of(
@@ -208,6 +212,31 @@ void main() {
     await start(tester);
     expect(tester.takeException(), isNull);
     expect(container.read(autotuneProvider).armed, isTrue);
+  });
+
+  testWidgets('epicEFI arms on its main map and waits for the ECU', (
+    tester,
+  ) async {
+    final original = doc;
+    addTearDown(() => doc = original);
+    const path = '../../packages/foxtune_ini/test/fixtures/epicefi_autotune';
+    doc = IniParser().parse(File('$path.ini').readAsStringSync());
+    tune = TuneState.empty(doc);
+    MsqCodec.decode(File('$path.msq').readAsStringSync(), tune);
+    tune.markClean();
+    ecu = tune.copy();
+
+    final container = await pumpAutotune(tester);
+    await start(tester);
+    await drive(tester, afr: 14.7);
+
+    final session = container.read(autotuneProvider);
+    expect(session.armed, isTrue);
+    expect(session.moved, 1);
+    expect(session.last?.rejectedBy, VeAutotuner.runningVeFilter);
+    expect(session.sendToEcu, isFalse);
+    expect(tune.isDirty, isTrue);
+    expect(ecu.isDirty, isFalse);
   });
 
   testWidgets('a lean run raises the cells it visited, awaiting a burn', (
