@@ -299,7 +299,22 @@ abstract final class MsqCodec {
     ];
     final turnedRound = _rowsReversed(constants, into.definition);
 
-    for (final element in constants) {
+    // Values scaled by a formula go last, once the settings it refers to are
+    // this file's rather than whatever the tune held before. TunerStudio lists
+    // those settings first, but rusEFI's own tools sort by name, which puts
+    // `cltFuelCorrBins` ahead of the `useMetricOnInterface` that scales it.
+    bool scaledByFormula(XmlElement element) =>
+        switch (into.locate(element.getAttribute('name') ?? '')?.field) {
+          IniScalarField(:final scale, :final translate) ||
+          IniArrayField(:final scale, :final translate) =>
+            scale is IniExpression || translate is IniExpression,
+          _ => false,
+        };
+
+    for (final element in [
+      ...constants.where((element) => !scaledByFormula(element)),
+      ...constants.where(scaledByFormula),
+    ]) {
       final name = element.getAttribute('name');
       if (name == null) continue;
 

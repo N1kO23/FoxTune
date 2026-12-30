@@ -605,6 +605,40 @@ ${array('fuelLoadBins', 1, load)}
     });
   });
 
+  test('a value is scaled by the file\'s own settings, wherever they are', () {
+    // TunerStudio lists settings first. rusEFI's own tools sort by name, which
+    // puts the temperatures ahead of the setting that says what they are in.
+    final definition = IniParser().parse('''
+[MegaTune]
+signature = "speeduino 202504-dev"
+[Constants]
+endianness = little
+nPages     = 1
+pageSize   = 16
+page = 1
+  useMetric = bits,   U08, 0, [0:0], "Imperial", "Metric"
+  cltBins   = array,  S16, 2, [3], "", { useMetric ? 1 : 1.8 }, { useMetric ? 0 : 17.77777 }, -40, 250, 0
+''');
+    const setting = '<constant name="useMetric">"Metric"</constant>';
+    const bins = '<constant cols="1" name="cltBins" rows="3">'
+        '-30.0 20.0 90.0</constant>';
+
+    for (final constants in ['$setting$bins', '$bins$setting']) {
+      final tune = TuneState.empty(definition);
+      MsqCodec.decode(
+        '<msq><versionInfo signature="speeduino 202504-dev"/>'
+        '<page>$constants</page></msq>',
+        tune,
+      );
+      final at = tune.locate('cltBins')!;
+      expect(
+        [for (var i = 0; i < 3; i++) tune.readRaw(at.page, at.field, i)],
+        [-30, 20, 90],
+        reason: constants,
+      );
+    }
+  });
+
   group('temperatures saved in the other scale', () {
     const source = '''
 [MegaTune]
