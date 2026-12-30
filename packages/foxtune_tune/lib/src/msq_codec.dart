@@ -95,8 +95,9 @@ abstract final class MsqCodec {
   /// What a definition calls the values a setting has no option for.
   ///
   /// Many values share it, so it does not say which one a setting holds, and
-  /// taking the first would change it. TunerStudio leaves such a setting out
-  /// of the file. FoxTune up to 0.3.2 did not, so it is ignored in one.
+  /// taking the first would change it. TunerStudio leaves nearly all such
+  /// settings out of a file. FoxTune up to 0.3.2 did not, so the label is
+  /// ignored in one.
   static const String _noOption = 'INVALID';
 
   /// Serialises [tune] as a `.msq` document.
@@ -303,50 +304,61 @@ abstract final class MsqCodec {
 
     final constants = [
       for (final element in root.descendantElements)
-        if (element.name.local == 'constant') element,
+        if (element.name.local == 'constant' &&
+            _labelIn(element.innerText) != _noOption)
+          element,
     ];
+    final located = {
+      for (final element in constants)
+        element: into.locate(element.getAttribute('name') ?? ''),
+    };
     final turnedRound = _rowsReversed(constants, into.definition);
 
-    // Values scaled by a formula go last, once the settings it refers to are
-    // this file's rather than whatever the tune held before. TunerStudio lists
-    // those settings first, but rusEFI's own tools sort by name, which puts
-    // `cltFuelCorrBins` ahead of the `useMetricOnInterface` that scales it.
-    bool scaledByFormula(XmlElement element) =>
-        switch (into.locate(element.getAttribute('name') ?? '')?.field) {
-          IniScalarField(:final scale, :final translate) ||
-          IniArrayField(:final scale, :final translate) =>
-            scale is IniExpression || translate is IniExpression,
-          _ => false,
-        };
+    // A formula can scale a value by other settings, and those have to be this
+    // file's by then, not whatever the tune held before. TunerStudio lists them
+    // first, but rusEFI's own tools sort by name, which puts `cltFuelCorrBins`
+    // ahead of the `useMetricOnInterface` that scales it. So what no setting
+    // scales goes in first.
+    //
+    // And again at the end, as a definition can give the same bytes two names.
+    // The copy a setting scales can be out of date: a public Speeduino tune has
+    // 1.5 in its `lambdaTable` where its `afrTable` has 14.7.
+    final scaled = <XmlElement>[], unscaled = <XmlElement>[];
+    located.forEach((element, at) {
+      if (at != null) {
+        (_isScaledBySettings(at.field) ? scaled : unscaled).add(element);
+      }
+    });
+    final loaded = <XmlElement>{};
+    for (final element in [...unscaled, ...scaled, ...unscaled]) {
+      final at = located[element]!;
+      final done = _applyField(
+        into,
+        at.page,
+        at.field,
+        element.innerText,
+        resolver,
+        _temperatureConversion(element.getAttribute('units'), at.field),
+        rowsReversed: turnedRound,
+      );
+      if (done) loaded.add(element);
+    }
 
-    for (final element in [
-      ...constants.where((element) => !scaledByFormula(element)),
-      ...constants.where(scaledByFormula),
-    ]) {
+    for (final element in constants) {
       final name = element.getAttribute('name');
       if (name == null) continue;
 
-      final located = into.locate(name);
-      if (located == null) {
+      final at = located[element];
+      if (at == null) {
         unknown.add(name);
-        continue;
-      }
-
-      if (located.field is IniBitsField &&
-          _labelIn(element.innerText) == _noOption) {
-        continue;
-      }
-
-      final convert =
-          _temperatureConversion(element.getAttribute('units'), located.field);
-      final ok = _applyField(into, located.page, located.field,
-          element.innerText, resolver, convert,
-          rowsReversed: turnedRound);
-      if (ok) {
-        applied++;
-        if (convert != null) converted.add(name);
-      } else {
+      } else if (!loaded.contains(element)) {
         skipped.add(name);
+      } else {
+        applied++;
+        final units = element.getAttribute('units');
+        if (_temperatureConversion(units, at.field) != null) {
+          converted.add(name);
+        }
       }
     }
 
@@ -358,6 +370,20 @@ abstract final class MsqCodec {
       converted: converted,
       turnedRound: turnedRound,
     );
+  }
+
+  /// Whether it takes other settings to scale [field].
+  static bool _isScaledBySettings(IniField field) {
+    // A formula can be a constant too: rusEFI writes 0.1 as `{1/10}`.
+    bool hasSettings(IniScalarValue value) =>
+        value is IniExpression &&
+        CompiledExpression.tryCompile(value.source)?.references.isEmpty != true;
+    return switch (field) {
+      IniScalarField(:final scale, :final translate) ||
+      IniArrayField(:final scale, :final translate) =>
+        hasSettings(scale) || hasSettings(translate),
+      IniBitsField() => false,
+    };
   }
 
   /// Whether [constants] list their rows in reverse, as FoxTune up to 0.3.2

@@ -687,6 +687,46 @@ page = 1
     expect(restored.page(1).first, 79);
   });
 
+  test('of two names for the same bytes, the one no setting scales counts', () {
+    // Speeduino's mixture targets are there as lambda and again as AFR. In a
+    // real tune the lambda copy had been worked out for another fuel, and said
+    // 1.5 for a target of 14.7 AFR: taken for the target, that is 22 to 1.
+    // rusEFI gives the scale of its AFR copy as a formula, but a constant one.
+    for (final afrScale in ['0.1', '{1/10}']) {
+      final definition = IniParser().parse('''
+[MegaTune]
+signature = "speeduino 202504-dev"
+[Constants]
+endianness = little
+nPages     = 1
+pageSize   = 16
+page = 1
+  stoich      = scalar, U08, 0, ":1", 0.1, 0.0, 0.0, 25.5, 1
+  lambdaTable = array, U08, 1,          [2x2], "Lambda", { 0.1 / stoich }, 0.0, 0.0, 2.0,  3
+  afrTable    = array, U08, lastOffset, [2x2], "AFR",    $afrScale,        0.0, 7.0, 25.5, 1
+''');
+      const stoich = '<constant name="stoich">14.7</constant>';
+      const lambda = '<constant cols="2" name="lambdaTable" rows="2">'
+          '1.5 1.5 1.5 1.5</constant>';
+      const afr = '<constant cols="2" name="afrTable" rows="2">'
+          '14.7 14.7 14.7 14.7</constant>';
+      for (final constants in [
+        [stoich, lambda, afr],
+        [afr, lambda, stoich],
+      ]) {
+        final tune = TuneState.empty(definition);
+        final result = MsqCodec.decode(
+          '<msq><versionInfo signature="speeduino 202504-dev"/>'
+          '<page>${constants.join()}</page></msq>',
+          tune,
+        );
+        expect(tune.page(1).sublist(0, 5), [147, 147, 147, 147, 147],
+            reason: 'scale $afrScale, $constants');
+        expect(result.applied, 3);
+      }
+    }
+  });
+
   test('a value is scaled by the file\'s own settings, wherever they are', () {
     // TunerStudio lists settings first. rusEFI's own tools sort by name, which
     // puts the temperatures ahead of the setting that says what they are in.
