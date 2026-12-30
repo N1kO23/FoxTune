@@ -15,7 +15,7 @@ class MsqImportResult {
     required this.skipped,
     required this.unknown,
     this.converted = const [],
-    this.turnedRound = false,
+    this.turnedRound = const [],
   });
 
   /// Signature declared by the file, if any.
@@ -44,13 +44,13 @@ class MsqImportResult {
   /// says which scale each value is in, so converting is not a guess.
   final List<String> converted;
 
-  /// Whether the file held its arrays with the rows in reverse, and they were
-  /// turned round on the way in.
+  /// Arrays the file held with their rows in reverse, turned round on the way
+  /// in, by name.
   ///
-  /// FoxTune up to 0.3.2 saved an ECU's tune that way. Read as it stands, such
-  /// a file would give every table and curve axes that run downwards, which no
-  /// ECU can use.
-  final bool turnedRound;
+  /// FoxTune up to 0.3.2 saved an ECU's tune that way, and left an ECU holding
+  /// a TunerStudio tune that way. Read as they stand, they would give tables
+  /// and curves axes that run downwards, which no ECU can use.
+  final List<String> turnedRound;
 
   bool get isClean => skipped.isEmpty && unknown.isEmpty;
 
@@ -301,6 +301,7 @@ abstract final class MsqCodec {
     final skipped = <String>[];
     final unknown = <String>[];
     final converted = <String>[];
+    final turnedRound = <String>[];
 
     final constants = [
       for (final element in root.descendantElements)
@@ -312,7 +313,7 @@ abstract final class MsqCodec {
       for (final element in constants)
         element: into.locate(element.getAttribute('name') ?? ''),
     };
-    final turnedRound = _rowsReversed(constants, into.definition);
+    final isReversed = _reversedIn(constants, into);
 
     // A formula can scale a value by other settings, and those have to be this
     // file's by then, not whatever the tune held before. TunerStudio lists them
@@ -339,7 +340,7 @@ abstract final class MsqCodec {
         element.innerText,
         resolver,
         _temperatureConversion(element.getAttribute('units'), at.field),
-        rowsReversed: turnedRound,
+        rowsReversed: isReversed(at),
       );
       if (done) loaded.add(element);
     }
@@ -359,6 +360,7 @@ abstract final class MsqCodec {
         if (_temperatureConversion(units, at.field) != null) {
           converted.add(name);
         }
+        if (isReversed(at)) turnedRound.add(name);
       }
     }
 
@@ -386,31 +388,64 @@ abstract final class MsqCodec {
     };
   }
 
-  /// Whether [constants] list their rows in reverse, as FoxTune up to 0.3.2
-  /// saved an ECU's tune.
+  /// Tells which arrays [constants] list with their rows in reverse, as
+  /// FoxTune up to 0.3.2 saved and loaded them.
   ///
-  /// The axes tell. An ECU needs them to rise, so a file where more of them
-  /// fall is the wrong way round. More rather than all, because a curve that
-  /// is not in use can hold anything.
-  static bool _rowsReversed(
-      List<XmlElement> constants, IniDocument definition) {
-    final axes = {
-      for (final table in definition.tables) ...[
-        table.xBins.constant,
-        table.yBins.constant,
-      ],
-      for (final curve in definition.curves) curve.xBins.constant,
+  /// The axes say so. An ECU needs them to rise, so a table whose axes both
+  /// fall is the wrong way round, and so is a curve whose axis does. Each goes
+  /// by itself, because an ECU can hold both kinds: put its VE table right by
+  /// hand, and the others are still in reverse.
+  ///
+  /// One axis of a table falling says nothing, nor does a curve's that falls
+  /// only here and there. Tunes hold leftovers in tables they don't use: of 108
+  /// public ones, none from FoxTune, 63 had an axis like that, but in none did
+  /// both axes of a table fall, or a curve's all the way. So what is unclear,
+  /// and what has no axis at all, goes the way most of the others do.
+  static bool Function(({int page, IniField field}) array) _reversedIn(
+      List<XmlElement> constants, TuneState into) {
+    final text = {
+      for (final element in constants)
+        element.getAttribute('name'): element.innerText,
     };
-    var rising = 0;
-    var falling = 0;
-    for (final element in constants) {
-      if (!axes.contains(element.getAttribute('name'))) continue;
-      final values = _numbersIn(element.innerText);
-      if (values == null || values.isEmpty) continue;
-      if (values.last > values.first) rising++;
-      if (values.last < values.first) falling++;
+
+    /// 1 for an axis that rises, -1 for one that falls, 0 for neither.
+    int wayOf(String axis, {bool atEveryStep = false}) {
+      final values = _numbersIn(text[axis] ?? '') ?? const [];
+      if (values.length < 2) return 0;
+      final way = values.last.compareTo(values.first).sign;
+      for (var i = 1; atEveryStep && i < values.length; i++) {
+        if (values[i].compareTo(values[i - 1]).sign != way) return 0;
+      }
+      return way;
     }
-    return falling > rising;
+
+    // Kept by where an array is stored, as a definition can give the same bytes
+    // two names: Speeduino's mixture targets are an AFR table and a lambda one.
+    final reversed = <(int, int?), bool>{};
+    void note(List<String> arrays, int way) {
+      if (way == 0) return;
+      for (final name in arrays) {
+        if (into.locate(name) case (:final page, :final field)?) {
+          reversed[(page, field.offset)] = way < 0;
+        }
+      }
+    }
+
+    for (final table in into.definition.tables) {
+      final x = table.xBins.constant, y = table.yBins.constant;
+      final way = wayOf(x);
+      if (way == wayOf(y)) note([x, y, table.zBins], way);
+    }
+    for (final curve in into.definition.curves) {
+      final x = curve.xBins.constant;
+      note([x, curve.yBins.constant], wayOf(x, atEveryStep: true));
+    }
+    final most = reversed.values.where((isReversed) => isReversed).length * 2 >
+        reversed.length;
+
+    return (array) =>
+        array.field is IniArrayField &&
+        (reversed[(array.page, array.field.offset)] ?? most);
   }
 
   /// [values], read from a file that lists [field]'s rows in reverse, in the

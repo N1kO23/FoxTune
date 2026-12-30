@@ -379,7 +379,7 @@ $constants
       final result = MsqCodec.decode(fromTunerStudio, tune);
       expect(result.isClean, isTrue);
       expect(stored(tune), page);
-      expect(result.turnedRound, isFalse);
+      expect(result.turnedRound, isEmpty);
     });
 
     test('a saved tune lists every value where TunerStudio would', () {
@@ -402,20 +402,114 @@ $constants
       final result = MsqCodec.decode(fromOldFoxTune, tune);
       expect(result.isClean, isTrue);
       expect(stored(tune), page);
-      expect(result.turnedRound, isTrue);
+      expect(result.turnedRound, hasLength(6));
     });
 
-    test('one axis running downwards does not turn a file round', () {
-      // Nothing stops a curve nobody uses from holding its bins in any order.
+    test('each table goes by its own axes, whatever the others do', () {
+      // An ECU can hold both kinds. Somebody whose tune FoxTune 0.3.2 burned in
+      // reverse may have put the VE table right by hand and left the rest, or
+      // the file it came from may not have had every table.
+      const ve = [40, 45, 50, 55, 60, 70, 80, 90];
+      const veReversed = [80, 90, 60, 70, 50, 55, 40, 45];
+      const warmupReversed = [110, 60, 0, 100, 130, 180];
+      for (final (bytes, wanted, turned) in [
+        (
+          [...veReversed, 60, 30, 15, 5, 50, 10, ...page.sublist(14, 20)] +
+              [1, 9, 0, 3],
+          page,
+          ['veTable', 'rpmBins', 'loadBins', 'pins'],
+        ),
+        (
+          [...page.sublist(0, 14), ...warmupReversed, ...page.sublist(20)],
+          page,
+          ['wueBins', 'wueRates'],
+        ),
+        (
+          // A real tune's axis ends 5400, 5300, 5200 rpm: there is a use for
+          // bins past the limiter, but not for all of them. It still rises.
+          [...veReversed, 58, 59, 30, 5, 50, 10] + page.sublist(14),
+          [...ve, 5, 30, 59, 58, 10, 50] + page.sublist(14),
+          ['veTable', 'rpmBins', 'loadBins', 'pins'],
+        ),
+      ]) {
+        final tune = TuneState.empty(definition);
+        final result = MsqCodec.decode(MsqCodec.encode(holding(bytes)), tune);
+        expect(stored(tune).sublist(0, 20), wanted.sublist(0, 20),
+            reason: 'turning $turned');
+        expect(result.turnedRound, turned);
+      }
+    });
+
+    test('leftovers in a table nobody uses are not taken for one in reverse',
+        () {
+      // Real tunes have them: one axis of a table falls, or a curve's that
+      // starts high and stays at nothing. Neither came from FoxTune.
+      for (final leftovers in [
+        [...page.sublist(0, 8), 166, 163, 161, 159, ...page.sublist(12)],
+        [...page.sublist(0, 14), 100, 40, 40, ...page.sublist(17)],
+      ]) {
+        final tune = TuneState.empty(definition);
+        final result =
+            MsqCodec.decode(MsqCodec.encode(holding(leftovers)), tune);
+        expect(result.turnedRound, isEmpty);
+        expect(stored(tune), leftovers);
+      }
+    });
+
+    test('two names for the same bytes go the same way', () {
+      // Speeduino gives its mixture targets as AFR and again as lambda, and
+      // only one of them is the table's. By itself, the other would go the way
+      // the curves do.
+      final definition = IniParser().parse('''
+[MegaTune]
+signature = "speeduino 202504-dev"
+[Constants]
+endianness = little
+nPages     = 1
+pageSize   = 17
+page = 1
+  stoich      = scalar, U08, 0, ":1", 0.1, 0.0, 0.0, 25.5, 1
+  lambdaTable = array, U08, 1,          [2x2], "Lambda", { 0.1 / stoich }, 0.0, 0.0, 2.0,  3
+  afrTable    = array, U08, lastOffset, [2x2], "AFR",    0.1,              0.0, 7.0, 25.5, 1
+  rpmBins     = array, U08, 5,  [2], "RPM", 100.0, 0.0, 100.0, 25500.0, 0
+  loadBins    = array, U08, 7,  [2], "kPa", 2.0,   0.0, 0.0,   510.0,   0
+  wueBins     = array, U08, 9,  [2], "C",   1.0, -40.0, -40.0, 215.0,   0
+  aseBins     = array, U08, 11, [2], "C",   1.0, -40.0, -40.0, 215.0,   0
+  dwellBins   = array, U08, 13, [2], "V",   0.1,   0.0, 0.0,   25.5,    1
+  fanBins     = array, U08, 15, [2], "C",   1.0, -40.0, -40.0, 215.0,   0
+[TableEditor]
+  table = afrTbl, afrMap, "AFR", 1
+    xBins = rpmBins, rpm
+    yBins = loadBins, map
+    zBins = afrTable
+[CurveEditor]
+  curve = wueCurve, "Warmup"
+    xBins = wueBins, coolant
+    yBins = wueBins
+  curve = aseCurve, "After start"
+    xBins = aseBins, coolant
+    yBins = aseBins
+  curve = dwellCurve, "Dwell"
+    xBins = dwellBins, batteryVoltage
+    yBins = dwellBins
+  curve = fanCurve, "Fan"
+    xBins = fanBins, coolant
+    yBins = fanBins
+''');
+      List<int> bytes({required bool curvesFall}) => [
+            147, // stoich
+            ...[147, 140, 130, 125], // targets, lowest load first
+            ...[10, 60],
+            ...[10, 50],
+            for (var i = 0; i < 4; i++) ...curvesFall ? [90, 20] : [20, 90],
+          ];
+      final onEcu = TuneState.empty(definition)
+        ..setPage(1, bytes(curvesFall: true));
       final tune = TuneState.empty(definition);
-      final result = MsqCodec.decode(
-        fromTunerStudio.replaceFirst(
-            RegExp(r'-40\.0\s+20\.0\s+70\.0'), '70.0 20.0 -40.0'),
-        tune,
-      );
-      expect(result.turnedRound, isFalse);
-      expect(stored(tune).sublist(0, 14), page.sublist(0, 14));
-      expect(stored(tune).sublist(14, 17), [110, 60, 0]);
+      final result = MsqCodec.decode(MsqCodec.encode(onEcu), tune);
+      expect(tune.page(1), bytes(curvesFall: false));
+      expect(
+          result.turnedRound, ['wueBins', 'aseBins', 'dwellBins', 'fanBins']);
     });
 
     test('a tune with no axes to go by is taken as it stands', () {
@@ -427,7 +521,7 @@ $constants
                 '9 5 2 1</constant>'),
         tune,
       );
-      expect(result.turnedRound, isFalse);
+      expect(result.turnedRound, isEmpty);
       expect(stored(tune).sublist(20), [9, 5, 2, 1]);
     });
 
@@ -444,7 +538,7 @@ $constants
       ]);
       final tune = TuneState.empty(definition);
       final result = MsqCodec.decode(MsqCodec.encode(reversed), tune);
-      expect(result.turnedRound, isTrue);
+      expect(result.turnedRound, hasLength(6));
       expect(stored(tune), page);
     });
   });

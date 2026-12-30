@@ -122,7 +122,7 @@ class OfflineTuneController extends Notifier<OfflineTune?> {
     if (outcome == null || !context.mounted) return;
     if (!outcome.isClean ||
         outcome.converted.isNotEmpty ||
-        outcome.turnedRound) {
+        outcome.turnedRound.isNotEmpty) {
       messenger.showSnackBar(
         SnackBar(content: Text(MsqActions.describe(outcome))),
       );
