@@ -120,7 +120,9 @@ class OfflineTuneController extends Notifier<OfflineTune?> {
     final tune = TuneState.empty(definition);
     final outcome = await MsqActions.decodeInto(context, tune, xml);
     if (outcome == null || !context.mounted) return;
-    if (!outcome.isClean || outcome.converted.isNotEmpty) {
+    if (!outcome.isClean ||
+        outcome.converted.isNotEmpty ||
+        outcome.turnedRound) {
       messenger.showSnackBar(
         SnackBar(content: Text(MsqActions.describe(outcome))),
       );

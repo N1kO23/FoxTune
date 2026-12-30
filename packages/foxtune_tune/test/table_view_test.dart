@@ -96,10 +96,11 @@ page = 2
     });
 
     test('a descending X axis flips the bins but not the columns', () {
-      // The firmware stores the X array descending while laying the value
-      // columns out ascending - `x[0]` is X-Max but `value[..][0]` is X-Min.
-      // Mirroring the columns to match the array transposes the table, which
-      // on a VE map means fuelling the top of the rev range with idle numbers.
+      // Reversing the rows of every array, as FoxTune up to 0.3.2 did, turns
+      // the X bins round - one to a row - but not the value columns: `x[0]` is
+      // X-Max while `value[..][0]` is still X-Min. Mirroring the columns to
+      // match the array would show the table reversed left-to-right, which on
+      // a VE map means fuelling the top of the rev range with idle numbers.
       final tune = tuneWith(
         z: [1, 2, 3, 4, 5, 6, 7, 8, 9],
         x: [30, 20, 10],

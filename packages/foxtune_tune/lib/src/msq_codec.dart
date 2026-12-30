@@ -13,6 +13,7 @@ class MsqImportResult {
     required this.skipped,
     required this.unknown,
     this.converted = const [],
+    this.turnedRound = false,
   });
 
   /// Signature declared by the file, if any.
@@ -41,6 +42,14 @@ class MsqImportResult {
   /// says which scale each value is in, so converting is not a guess.
   final List<String> converted;
 
+  /// Whether the file held its arrays with the rows in reverse, and they were
+  /// turned round on the way in.
+  ///
+  /// FoxTune up to 0.3.2 saved an ECU's tune that way. Read as it stands, such
+  /// a file would give every table and curve axes that run downwards, which no
+  /// ECU can use.
+  final bool turnedRound;
+
   bool get isClean => skipped.isEmpty && unknown.isEmpty;
 
   @override
@@ -66,10 +75,14 @@ class MsqException implements Exception {
 /// Conversion therefore runs through the same scaling the editor uses,
 /// including expression-based scales.
 ///
-/// Two-dimensional tables are written in ascending-axis order, lowest Y first,
-/// which is what TunerStudio writes - not display order. Firmware storage has
-/// row 0 at Y-Max, so rows invert on the way in and out; columns do not, since
-/// both the file and storage run ascending-X.
+/// Arrays are written in the order the ECU stores them, as TunerStudio writes
+/// them: `[16x8]` is 8 rows of 16, and the first row is the first 16 values on
+/// the page. Reading is the same copy the other way, so neither has to know
+/// which way an axis runs.
+///
+/// FoxTune up to 0.3.2 reversed the rows both ways. A file it saved from an
+/// ECU still loads: its axes run downwards, which gives it away - see
+/// [MsqImportResult.turnedRound].
 abstract final class MsqCodec {
   /// Namespace TunerStudio writes on the root element.
   static const String namespace = 'http://www.msefi.com/:msq';
@@ -156,20 +169,17 @@ abstract final class MsqCodec {
         if (scale == null || translate == null) return;
 
         final digits = field.digits ?? 0;
-        final columns = field.isTable ? field.shape[1] : 1;
-        final rows = field.shape[0];
+        // `[16x8]` is 16 columns by 8 rows; a list is a single column.
+        final columns = field.isTable ? field.shape.first : 1;
+        final rows = field.shape.last;
 
         out.writeln('<$elementName cols="$columns" digits="$digits" '
             'name="${_attr(field.name)}" rows="$rows"'
             '${field.units.isEmpty ? '' : ' units="${_attr(field.units)}"'}>');
-        // Ascending-axis order, which is how TunerStudio writes arrays -
-        // lowest Y first, not display order. Storage runs the other way (row 0
-        // is Y-Max), hence the reverse iteration.
-        for (var r = rows - 1; r >= 0; r--) {
+        for (var r = 0; r < rows; r++) {
           out.write('        ');
           for (var c = 0; c < columns; c++) {
-            final index = field.isTable ? r * columns + c : r;
-            final raw = tune.readRaw(page, field, index);
+            final raw = tune.readRaw(page, field, r * columns + c);
             final value =
                 raw == null ? 0.0 : scaledFromRaw(raw, scale, translate);
             out
@@ -254,8 +264,13 @@ abstract final class MsqCodec {
     final unknown = <String>[];
     final converted = <String>[];
 
-    for (final element in root.descendantElements) {
-      if (element.name.local != 'constant') continue;
+    final constants = [
+      for (final element in root.descendantElements)
+        if (element.name.local == 'constant') element,
+    ];
+    final turnedRound = _rowsReversed(constants, into.definition);
+
+    for (final element in constants) {
       final name = element.getAttribute('name');
       if (name == null) continue;
 
@@ -268,7 +283,8 @@ abstract final class MsqCodec {
       final convert =
           _temperatureConversion(element.getAttribute('units'), located.field);
       final ok = _applyField(into, located.page, located.field,
-          element.innerText, resolver, convert);
+          element.innerText, resolver, convert,
+          rowsReversed: turnedRound);
       if (ok) {
         applied++;
         if (convert != null) converted.add(name);
@@ -283,7 +299,60 @@ abstract final class MsqCodec {
       skipped: skipped,
       unknown: unknown,
       converted: converted,
+      turnedRound: turnedRound,
     );
+  }
+
+  /// Whether [constants] list their rows in reverse, as FoxTune up to 0.3.2
+  /// saved an ECU's tune.
+  ///
+  /// The axes tell. An ECU needs them to rise, so a file where more of them
+  /// fall is the wrong way round. More rather than all, because a curve that
+  /// is not in use can hold anything.
+  static bool _rowsReversed(
+      List<XmlElement> constants, IniDocument definition) {
+    final axes = {
+      for (final table in definition.tables) ...[
+        table.xBins.constant,
+        table.yBins.constant,
+      ],
+      for (final curve in definition.curves) curve.xBins.constant,
+    };
+    var rising = 0;
+    var falling = 0;
+    for (final element in constants) {
+      if (!axes.contains(element.getAttribute('name'))) continue;
+      final values = _numbersIn(element.innerText);
+      if (values == null || values.isEmpty) continue;
+      if (values.last > values.first) rising++;
+      if (values.last < values.first) falling++;
+    }
+    return falling > rising;
+  }
+
+  /// [values], read from a file that lists [field]'s rows in reverse, in the
+  /// order the ECU stores them.
+  ///
+  /// The versions that saved them took `[16x8]` for 16 rows of 8, so that is
+  /// what makes up a row here.
+  static List<double> _turnRound(List<double> values, IniArrayField field) {
+    final width = field.isTable ? field.shape[1] : 1;
+    return [
+      for (var r = field.shape[0] - 1; r >= 0; r--)
+        ...values.getRange(r * width, (r + 1) * width),
+    ];
+  }
+
+  /// The numbers in an array's [text], or `null` if it holds anything else.
+  static List<double>? _numbersIn(String text) {
+    final numbers = <double>[];
+    for (final word in text.split(RegExp(r'\s+'))) {
+      if (word.isEmpty) continue;
+      final number = double.tryParse(word);
+      if (number == null) return null;
+      numbers.add(number);
+    }
+    return numbers;
   }
 
   /// How to bring a value saved in [savedUnits] into [field]'s units, where
@@ -305,7 +374,8 @@ abstract final class MsqCodec {
   }
 
   static bool _applyField(TuneState tune, int page, IniField field, String text,
-      TuneValueResolver resolver, double Function(double)? convert) {
+      TuneValueResolver resolver, double Function(double)? convert,
+      {required bool rowsReversed}) {
     switch (field) {
       case IniBitsField():
         final label = text.trim().replaceAll('"', '');
@@ -335,32 +405,18 @@ abstract final class MsqCodec {
         final translate = resolver.valueOf(field.translate);
         if (scale == null || translate == null || scale == 0) return false;
 
-        final numbers = text
-            .split(RegExp(r'\s+'))
-            .where((s) => s.isNotEmpty)
-            .map(double.tryParse)
-            .toList();
-        if (numbers.any((n) => n == null)) return false;
+        var values = _numbersIn(text);
+        if (values == null || values.length != field.length) return false;
+        if (rowsReversed) values = _turnRound(values, field);
 
-        final columns = field.isTable ? field.shape[1] : 1;
-        final rows = field.isTable ? field.shape[0] : field.shape[0];
-        if (numbers.length != rows * columns) return false;
-
-        for (var r = 0; r < rows; r++) {
-          for (var c = 0; c < columns; c++) {
-            // The file is in ascending-axis order and storage is descending,
-            // so rows invert. Columns do not: both run ascending-X.
-            final source = (rows - 1 - r) * columns + c;
-            final index = field.isTable ? r * columns + c : r;
-            final saved = numbers[source]!;
-            final value = convert == null ? saved : convert(saved);
-            tune.writeRaw(
-              page,
-              field,
-              rawFromScaled(value, scale, translate),
-              index,
-            );
-          }
+        for (final (index, saved) in values.indexed) {
+          final value = convert == null ? saved : convert(saved);
+          tune.writeRaw(
+            page,
+            field,
+            rawFromScaled(value, scale, translate),
+            index,
+          );
         }
         return true;
     }

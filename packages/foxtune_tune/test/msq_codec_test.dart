@@ -22,6 +22,7 @@ page = 1
   flag    = bits,   U08, 2, [2:2], "Off", "On"
   aList   = array,  U08, 3, [4],   "%", 1.0, 0.0, 0.0, 255.0, 0
   aTable  = array,  U08, 8, [3x3], "%", 1.0, 0.0, 0.0, 255.0, 0
+  aWide   = array,  U08, 17, [4x2], "%", 1.0, 0.0, 0.0, 255.0, 0
 ''';
 
 IniDocument get definition => IniParser().parse(_source);
@@ -42,6 +43,9 @@ TuneState populated() {
   }
   for (var i = 0; i < 9; i++) {
     write('aTable', i + 1, i);
+  }
+  for (var i = 0; i < 8; i++) {
+    write('aWide', 11 * (i + 1), i);
   }
   tune.markClean();
   return tune;
@@ -94,30 +98,45 @@ void main() {
       expect(constant('flag').innerText.trim(), '"On"');
     });
 
-    test('writes a 1D array one value per row', () {
+    /// The lines of [element]'s text, split into values.
+    List<List<String>> linesOf(XmlElement element) => [
+          for (final line in element.innerText.trim().split('\n'))
+            line.trim().split(RegExp(r'\s+')),
+        ];
+
+    test('writes a 1D array one value per row, first stored first', () {
       final list = constant('aList');
       expect(list.getAttribute('cols'), '1');
       expect(list.getAttribute('rows'), '4');
-      final values = list.innerText.trim().split(RegExp(r'\s+'));
-      expect(values, hasLength(4));
+      expect(linesOf(list), [
+        ['10'],
+        ['20'],
+        ['30'],
+        ['40'],
+      ]);
     });
 
-    test('writes a 2D table highest-Y row first, as TunerStudio displays it',
-        () {
+    test('writes a 2D table in the order the ECU stores it', () {
       final table = constant('aTable');
       expect(table.getAttribute('cols'), '3');
       expect(table.getAttribute('rows'), '3');
+      expect(linesOf(table), [
+        ['1', '2', '3'],
+        ['4', '5', '6'],
+        ['7', '8', '9'],
+      ]);
+    });
 
-      final rows = table.innerText
-          .trim()
-          .split('\n')
-          .map((l) => l.trim())
-          .where((l) => l.isNotEmpty)
-          .toList();
-      expect(rows, hasLength(3));
-      // Stored row 2 is [7,8,9] and is the highest Y, so it comes first.
-      expect(rows.first.split(RegExp(r'\s+')), ['7', '8', '9']);
-      expect(rows.last.split(RegExp(r'\s+')), ['1', '2', '3']);
+    test('takes the first dimension as the columns, as TunerStudio does', () {
+      // rusEFI's injector dead times are [8x2], and TunerStudio writes them
+      // as cols="8" rows="2".
+      final wide = constant('aWide');
+      expect(wide.getAttribute('cols'), '4');
+      expect(wide.getAttribute('rows'), '2');
+      expect(linesOf(wide), [
+        ['11', '22', '33', '44'],
+        ['55', '66', '77', '88'],
+      ]);
     });
   });
 
@@ -212,9 +231,221 @@ void main() {
       // A wrong-length table means the firmware layout differs; writing what
       // arrived would scatter values across the page.
       final xml = MsqCodec.encode(populated())
-          .replaceFirst(RegExp(r'7 8 9\s*\n'), '7 8 9 10\n');
+          .replaceFirst(RegExp(r'7 8 9 *\n'), '7 8 9 10\n');
       final result = MsqCodec.decode(xml, TuneState.empty(definition));
       expect(result.skipped, contains('aTable'));
+    });
+  });
+
+  group('array order', () {
+    // A round trip cannot catch a wrong order: reversing the rows on the way
+    // out and again on the way in restores every byte. Nor can a TableView,
+    // which shows an axis ascending however it is stored. So these compare the
+    // page itself with files laid out by TunerStudio and by FoxTune 0.3.2.
+    final definition = IniParser().parse('''
+[MegaTune]
+signature = "speeduino 202504-dev"
+[Constants]
+endianness = little
+nPages     = 1
+pageSize   = 32
+page = 1
+  veTable  = array, U08, 0,  [4x2], "%",   1.0,   0.0,   0.0,   255.0, 0
+  rpmBins  = array, U08, 8,  [4],   "RPM", 100.0, 0.0,   100.0, 25500.0, 0
+  loadBins = array, U08, 12, [2],   "kPa", 2.0,   0.0,   0.0,   510.0, 0
+  wueBins  = array, U08, 14, [3],   "C",   1.0,   -40.0, -40.0, 215.0, 0
+  wueRates = array, U08, 17, [3],   "%",   1.0,   0.0,   0.0,   255.0, 0
+  pins     = array, U08, 20, [4],   "",    1.0,   0.0,   0.0,   255.0, 0
+[TableEditor]
+  table = veTbl, veMap, "VE", 1
+    xBins = rpmBins, rpm
+    yBins = loadBins, map
+    zBins = veTable
+[CurveEditor]
+  curve = wueCurve, "Warmup"
+    columnLabel = "Coolant", "WUE"
+    xAxis = -40, 120, 4
+    yAxis = 0, 255, 4
+    xBins = wueBins, coolant
+    yBins = wueRates
+''');
+
+    /// The page as an ECU holds it: both axes rising, the lowest load's row
+    /// first.
+    const page = [
+      ...[40, 45, 50, 55], // VE at 20 kPa
+      ...[60, 70, 80, 90], // VE at 100 kPa
+      ...[5, 15, 30, 60], // 500 to 6000 rpm
+      ...[10, 50], // 20 and 100 kPa
+      ...[0, 60, 110], // -40, 20 and 70 C
+      ...[180, 130, 100],
+      ...[3, 0, 9, 1],
+    ];
+
+    String msq(String author, String constants) =>
+        '''<?xml version="1.0" encoding="ISO-8859-1"?>
+<msq xmlns="http://www.msefi.com/:msq">
+<bibliography author="$author" tuneComment="" writeDate=""/>
+<versionInfo fileFormat="5.0" nPages="1" signature="speeduino 202504-dev"/>
+<page number="0" size="32">
+$constants
+</page>
+</msq>''';
+
+    /// [page] as TunerStudio saves it.
+    final fromTunerStudio = msq('TunerStudio MS Ultra', '''
+<constant cols="4" digits="0" name="veTable" rows="2" units="%">
+         40.0 45.0 50.0 55.0
+         60.0 70.0 80.0 90.0
+      </constant>
+<constant cols="1" digits="0" name="rpmBins" rows="4" units="RPM">
+         500.0
+         1500.0
+         3000.0
+         6000.0
+      </constant>
+<constant cols="1" digits="0" name="loadBins" rows="2" units="kPa">
+         20.0
+         100.0
+      </constant>
+<constant cols="1" digits="0" name="wueBins" rows="3" units="C">
+         -40.0
+         20.0
+         70.0
+      </constant>
+<constant cols="1" digits="0" name="wueRates" rows="3" units="%">
+         180.0
+         130.0
+         100.0
+      </constant>
+<constant cols="1" digits="0" name="pins" rows="4">
+         3.0
+         0.0
+         9.0
+         1.0
+      </constant>''');
+
+    /// [page] as FoxTune 0.3.2 saved it: rows in reverse, and the table's
+    /// taken as 4 of 2.
+    final fromOldFoxTune = msq('FoxTune', '''
+<constant cols="2" digits="0" name="veTable" rows="4" units="%">
+        80 90
+        60 70
+        50 55
+        40 45
+      </constant>
+<constant cols="1" digits="0" name="rpmBins" rows="4" units="RPM">
+        6000
+        3000
+        1500
+        500
+      </constant>
+<constant cols="1" digits="0" name="loadBins" rows="2" units="kPa">
+        100
+        20
+      </constant>
+<constant cols="1" digits="0" name="wueBins" rows="3" units="C">
+        70
+        20
+        -40
+      </constant>
+<constant cols="1" digits="0" name="wueRates" rows="3" units="%">
+        100
+        130
+        180
+      </constant>
+<constant cols="1" digits="0" name="pins" rows="4">
+        1
+        9
+        0
+        3
+      </constant>''');
+
+    List<int> stored(TuneState tune) => tune.page(1).sublist(0, page.length);
+
+    TuneState holding(List<int> bytes) {
+      final tune = TuneState.empty(definition);
+      for (final field in definition.constants.pages.single.fields) {
+        field as IniArrayField;
+        for (var i = 0; i < field.length; i++) {
+          tune.writeRaw(1, field, bytes[field.offset! + i], i);
+        }
+      }
+      return tune;
+    }
+
+    test('a TunerStudio tune lands on the page as the ECU stores it', () {
+      final tune = TuneState.empty(definition);
+      final result = MsqCodec.decode(fromTunerStudio, tune);
+      expect(result.isClean, isTrue);
+      expect(stored(tune), page);
+      expect(result.turnedRound, isFalse);
+    });
+
+    test('a saved tune lists every value where TunerStudio would', () {
+      Map<String, Object> arrays(String xml) => {
+            for (final e in XmlDocument.parse(xml).findAllElements('constant'))
+              e.getAttribute('name')!: (
+                cols: e.getAttribute('cols'),
+                rows: e.getAttribute('rows'),
+                lines: [
+                  for (final line in e.innerText.trim().split('\n'))
+                    line.trim().split(' ').map(double.parse).join(' '),
+                ].join('\n'),
+              ),
+          };
+      expect(arrays(MsqCodec.encode(holding(page))), arrays(fromTunerStudio));
+    });
+
+    test('a file FoxTune 0.3.2 saved is turned round', () {
+      final tune = TuneState.empty(definition);
+      final result = MsqCodec.decode(fromOldFoxTune, tune);
+      expect(result.isClean, isTrue);
+      expect(stored(tune), page);
+      expect(result.turnedRound, isTrue);
+    });
+
+    test('one axis running downwards does not turn a file round', () {
+      // Nothing stops a curve nobody uses from holding its bins in any order.
+      final tune = TuneState.empty(definition);
+      final result = MsqCodec.decode(
+        fromTunerStudio.replaceFirst(
+            RegExp(r'-40\.0\s+20\.0\s+70\.0'), '70.0 20.0 -40.0'),
+        tune,
+      );
+      expect(result.turnedRound, isFalse);
+      expect(stored(tune).sublist(0, 14), page.sublist(0, 14));
+      expect(stored(tune).sublist(14, 17), [110, 60, 0]);
+    });
+
+    test('a tune with no axes to go by is taken as it stands', () {
+      final tune = TuneState.empty(definition);
+      final result = MsqCodec.decode(
+        msq(
+            'FoxTune',
+            '<constant cols="1" name="pins" rows="4">'
+                '9 5 2 1</constant>'),
+        tune,
+      );
+      expect(result.turnedRound, isFalse);
+      expect(stored(tune).sublist(20), [9, 5, 2, 1]);
+    });
+
+    test('an ECU holding its rows in reverse is put right by a save and a load',
+        () {
+      // What burning a TunerStudio tune from FoxTune 0.3.2 left behind.
+      final reversed = holding(const [
+        ...[80, 90, 60, 70, 50, 55, 40, 45],
+        ...[60, 30, 15, 5],
+        ...[50, 10],
+        ...[110, 60, 0],
+        ...[100, 130, 180],
+        ...[1, 9, 0, 3],
+      ]);
+      final tune = TuneState.empty(definition);
+      final result = MsqCodec.decode(MsqCodec.encode(reversed), tune);
+      expect(result.turnedRound, isTrue);
+      expect(stored(tune), page);
     });
   });
 
@@ -256,6 +487,38 @@ void main() {
       final restoredSpark =
           TableView.of(restored, real.tableNamed('sparkTbl')!)!;
       expect(restoredSpark.toGrid(), spark.toGrid());
+    });
+
+    test('a TunerStudio tune stores its axes rising, as the ECU needs them',
+        () {
+      // Speeduino looks a cell up on the assumption that they do; with them
+      // falling it reads the same corner of the table at every speed and load.
+      List<num> spread(num low, num high) =>
+          [for (var i = 0; i < 16; i++) low + (high - low) * i ~/ 15];
+      final rpm = spread(500, 8000);
+      final load = spread(20, 200).map((v) => v ~/ 2 * 2).toList();
+      String array(String name, int cols, List<num> values) =>
+          '<constant cols="$cols" digits="0" name="$name" rows="16">'
+          '${values.map((v) => '${v.toDouble()} ').join()}</constant>';
+
+      final tune = TuneState.empty(real);
+      final result = MsqCodec.decode('''
+<msq xmlns="http://www.msefi.com/:msq">
+<versionInfo fileFormat="5.0" signature="${real.identity.signature}"/>
+<page number="1">
+${array('veTable', 16, [for (var i = 0; i < 256; i++) i])}
+${array('rpmBins', 1, rpm)}
+${array('fuelLoadBins', 1, load)}
+</page>
+</msq>''', tune);
+
+      expect(result.applied, 3);
+      final page = tune.locate('veTable')!.page;
+      expect(tune.page(page).sublist(0, 288), [
+        for (var i = 0; i < 256; i++) i,
+        for (final v in rpm) v ~/ 100,
+        for (final v in load) v ~/ 2,
+      ]);
     });
 
     test('produces a document TunerStudio would recognise', () {

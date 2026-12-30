@@ -285,6 +285,31 @@ void main() {
       expect(find.text('Save .msq'), findsWidgets);
     });
 
+    testWidgets('turns round a file FoxTune 0.3.2 saved, and says so', (
+      tester,
+    ) async {
+      final container = await pumpScreen(tester);
+      // As it wrote them: the rows of every array in reverse.
+      final old = MsqCodec.encode(tune).replaceAllMapped(
+        RegExp(
+          r'(<constant cols=[^>]*>\n)(.*?)(\n *</constant>)',
+          dotAll: true,
+        ),
+        (m) => '${m[1]}${m[2]!.split('\n').reversed.join('\n')}${m[3]}',
+      );
+      files.next = PickedFile(name: 'old.msq', bytes: utf8.encode(old));
+      await tester.tap(find.text('Open a tune file'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('were turned round'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+
+      final opened = container.read(offlineTuneProvider)!.tune;
+      for (final page in [1, 2]) {
+        expect(opened.page(page), tune.page(page), reason: 'page $page');
+      }
+    });
+
     testWidgets('saves under the name it was opened with', (tester) async {
       final container = await pumpScreen(tester);
       await openFile(tester);
