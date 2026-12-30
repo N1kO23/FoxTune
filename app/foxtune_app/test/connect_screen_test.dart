@@ -247,6 +247,25 @@ void main() {
         findsNothing,
       );
     });
+
+    testWidgets('a burn the ECU was still saving is said to be at risk', (
+      tester,
+    ) async {
+      await pumpScreen(
+        tester,
+        state: const EcuConnectionLost('The ECU was unplugged.', port: _port),
+        recovered: RecoveredEdits(
+          tune: TuneState.empty(doc)..markClean(),
+          pages: const {},
+          unsaved: const {2, 5},
+          at: DateTime(2026, 12, 30),
+        ),
+      );
+
+      expect(find.textContaining('still saving 2 page(s)'), findsOneWidget);
+      expect(find.textContaining('Unburned changes'), findsNothing);
+      expect(find.text('Save as .msq'), findsOneWidget);
+    });
   });
 
   group('connected shell', () {

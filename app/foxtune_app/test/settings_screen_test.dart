@@ -9,6 +9,7 @@ import 'package:foxtune_app/src/settings/settings_screen.dart';
 import 'package:foxtune_app/src/tune/surface_view.dart';
 import 'package:foxtune_app/src/tune/table_grid.dart';
 import 'package:foxtune_app/src/tune/tune_controller.dart';
+import 'package:foxtune_app/src/tune/unsaved_burn.dart';
 import 'package:foxtune_ini/foxtune_ini.dart';
 import 'package:foxtune_protocol/foxtune_protocol.dart';
 import 'package:foxtune_tune/foxtune_tune.dart';
@@ -50,6 +51,7 @@ void main() {
     WritePermission permission = const WritePermission.granted(),
     Size size = const Size(1400, 1000),
     String? open,
+    Set<int> unsaved = const {},
   }) async {
     await tester.binding.setSurfaceSize(size);
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -63,6 +65,7 @@ void main() {
           realtimeProvider.overrideWith(
             (ref) => const Stream<RealtimeSnapshot>.empty(),
           ),
+          unsavedBurnProvider.overrideWithBuild((ref, _) => unsaved),
           if (open != null)
             selectedSettingProvider.overrideWithBuild((ref, _) => open),
         ],
@@ -76,6 +79,12 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('says that the ECU is still saving', (tester) async {
+    await pumpSettings(tester, unsaved: {2});
+
+    expect(find.text('Saving 1 page(s): leave the ECU on'), findsOneWidget);
+  });
 
   group('menu navigation', () {
     /// Types into the search box, which is how the list is narrowed to

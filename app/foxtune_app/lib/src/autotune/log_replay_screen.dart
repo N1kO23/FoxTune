@@ -13,6 +13,7 @@ import '../tune/msq_actions.dart';
 import '../tune/offline_tune.dart';
 import '../tune/table_grid.dart';
 import '../tune/tune_controller.dart';
+import '../tune/unsaved_burn.dart';
 import '../window/window_app_bar.dart';
 import 'autotune_controller.dart';
 import 'autotune_widgets.dart';
@@ -128,6 +129,7 @@ class _LogReplayScreenState extends ConsumerState<LogReplayScreen> {
     final theme = Theme.of(context);
     final result = _result;
     final permission = ref.watch(editPermissionProvider);
+    final unsaved = ref.watch(unsavedBurnProvider);
     final canApply =
         !_busy &&
         !_applied &&
@@ -172,6 +174,7 @@ class _LogReplayScreenState extends ConsumerState<LogReplayScreen> {
             icon: const Icon(Icons.check),
             label: const Text('Apply'),
           ),
+          if (unsaved.isNotEmpty) StillSaving(pages: unsaved.length),
           if (offline)
             FilledButton.icon(
               onPressed: () => MsqActions.save(context, ref, tune),

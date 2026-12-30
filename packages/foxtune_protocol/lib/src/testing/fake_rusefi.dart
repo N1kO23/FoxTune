@@ -61,6 +61,11 @@ class FakeRusEfi extends FakeTsEcu {
   /// Firmware page word to page number from 1.
   final Map<int, int> _pageNumbers;
 
+  /// rusEFI's own name for it, or the one epicEFI has given it since.
+  @override
+  String get savingChannel =>
+      channels?.channelNamed('needBurn') == null ? 'needFlashBurn' : 'needBurn';
+
   /// The little-endian word the firmware reads from an identifier's bytes.
   static int _wordOf(String identifier) {
     final bytes = [

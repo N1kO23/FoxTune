@@ -50,6 +50,9 @@ class FakeSpeeduino extends FakeTsEcu {
 
   final int canId;
 
+  @override
+  String get savingChannel => 'burnPending';
+
   // --- Sensor calibrations ---------------------------------------------------
 
   /// Calibration tables as last saved, by number - 0 coolant, 1 air

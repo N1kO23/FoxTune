@@ -9,6 +9,7 @@ import '../tune/burn_actions.dart';
 import '../tune/live_position.dart';
 import '../tune/table_grid.dart';
 import '../tune/tune_controller.dart';
+import '../tune/unsaved_burn.dart';
 import 'autotune_controller.dart';
 import 'autotune_widgets.dart';
 import 'log_replay_screen.dart';
@@ -154,6 +155,7 @@ class _Toolbar extends ConsumerWidget {
     final theme = Theme.of(context);
     final permission = ref.watch(writePermissionProvider);
     final writeMode = ref.watch(writeModeProvider);
+    final unsaved = ref.watch(unsavedBurnProvider);
     final controller = ref.read(autotuneProvider.notifier);
 
     return Padding(
@@ -233,6 +235,7 @@ class _Toolbar extends ConsumerWidget {
                 ),
               ],
             ),
+          if (unsaved.isNotEmpty) StillSaving(pages: unsaved.length),
           FilledButton.icon(
             onPressed: permission.allowed && tune.isDirty
                 ? () => BurnActions.confirmAndBurn(context, ref, tune)

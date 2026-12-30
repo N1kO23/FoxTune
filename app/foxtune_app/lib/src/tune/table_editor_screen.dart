@@ -14,6 +14,7 @@ import 'live_position.dart';
 import 'surface_view.dart';
 import 'table_grid.dart';
 import 'tune_controller.dart';
+import 'unsaved_burn.dart';
 
 /// Which table is being edited, by id; `null` until one is picked.
 final selectedTableProvider =
@@ -269,6 +270,7 @@ class _Toolbar extends ConsumerWidget {
     // A file being edited has no ECU to write to, re-read from or burn: it
     // is saved instead, and reaches an ECU by being loaded into one's tune.
     final offline = ref.watch(editingOfflineProvider);
+    final unsaved = ref.watch(unsavedBurnProvider);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -336,6 +338,7 @@ class _Toolbar extends ConsumerWidget {
                 ),
               ],
             ),
+          if (unsaved.isNotEmpty) StillSaving(pages: unsaved.length),
           if (offline)
             FilledButton.icon(
               onPressed: () => MsqActions.save(context, ref, tune),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foxtune_app/src/connection/connection_controller.dart';
@@ -9,6 +10,7 @@ import 'package:foxtune_app/src/connection/connection_watchdog.dart';
 import 'package:foxtune_app/src/definitions/definition_library.dart';
 import 'package:foxtune_app/src/tune/recovered_edits.dart';
 import 'package:foxtune_app/src/tune/tune_controller.dart';
+import 'package:foxtune_app/src/tune/unsaved_burn.dart';
 import 'package:foxtune_ini/foxtune_ini.dart';
 import 'package:foxtune_protocol/foxtune_protocol.dart';
 import 'package:foxtune_protocol/io.dart';
@@ -260,6 +262,103 @@ void main() {
       await container.read(connectionProvider.notifier).disconnect();
 
       expect(container.read(recoveredEditsProvider), isNull);
+    });
+  });
+
+  group('a burn', () {
+    setUp(() {
+      // Where the restore point goes before the first write.
+      final documents = Directory.systemTemp.createTempSync('foxtune_burn');
+      addTearDown(() => documents.deleteSync(recursive: true));
+      final messenger =
+          TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(paths, (_) async => documents.path);
+      addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+    });
+
+    Future<Burn> burn() {
+      container.read(writeModeProvider.notifier).set(true);
+      return container.read(tuneProvider.notifier).commitDirtyPages();
+    }
+
+    test('the ECU has saved is not kept', () async {
+      await connect();
+      ecu.saveTime = const Duration(milliseconds: 300);
+      edit();
+      final burned = await burn();
+      expect(tune.isDirty, isFalse);
+      expect(burned.pages, isNotEmpty);
+      expect(container.read(unsavedBurnProvider), burned.pages);
+
+      expect(await burned.saved, isTrue);
+      expect(ecu.isSaving, isFalse);
+      expect(container.read(unsavedBurnProvider), isEmpty);
+
+      await container.read(connectionProvider.notifier).disconnect();
+      expect(container.read(recoveredEditsProvider), isNull);
+    });
+
+    test('the ECU was still saving survives the connection being '
+        'lost', () async {
+      await connect();
+      ecu.saveTime = const Duration(minutes: 1);
+      edit();
+      final burned = await burn();
+
+      transport.events.add(EcuPortEvent.detached(_TestTransport.port.address));
+      await waitFor(() => state() is EcuConnectionLost);
+
+      final recovered = container.read(recoveredEditsProvider)!;
+      expect(recovered.unsaved, burned.pages);
+      expect(recovered.pages, isEmpty);
+      expect(
+        SettingView.of(recovered.tune, 'reqFuel')!.value,
+        closeTo(9.5, 0.05),
+      );
+      // Nothing is left waiting for an ECU that is gone.
+      expect(await burned.saved, isFalse);
+      expect(container.read(unsavedBurnProvider), isEmpty);
+    });
+
+    test('that failed halfway counts for the pages before', () async {
+      await connect();
+      ecu.saveTime = const Duration(milliseconds: 600);
+      edit();
+      final first = tune.dirtyPages.single;
+      final other = tune.locate('advTable1')!;
+      expect(other.page, greaterThan(first));
+      tune.writeRaw(other.page, other.field, 1, 0);
+      // Only the first page arrives intact.
+      container.listen(
+        unsavedBurnProvider,
+        (_, _) => ecu.mutateAfterWrite = true,
+      );
+
+      await expectLater(burn(), throwsA(isA<EcuProtocolException>()));
+      expect(tune.dirtyPages, {other.page});
+      expect(container.read(unsavedBurnProvider), {first});
+
+      await waitFor(() => container.read(unsavedBurnProvider).isEmpty);
+      expect(ecu.isSaving, isFalse);
+    });
+
+    test('takes on what the ECU was still saving from the last', () async {
+      await connect();
+      ecu.saveTime = const Duration(milliseconds: 600);
+      edit();
+      final first = await burn();
+      final other = tune.locate('advTable1')!;
+      expect(first.pages, isNot(contains(other.page)));
+      tune.writeRaw(other.page, other.field, 1, 0);
+
+      final second = await burn();
+
+      expect(second.pages, {...first.pages, other.page});
+      expect(await first.saved, isFalse);
+      expect(ecu.isSaving, isTrue);
+      expect(await second.saved, isTrue);
+      expect(ecu.isSaving, isFalse);
     });
   });
 

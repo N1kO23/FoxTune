@@ -47,6 +47,9 @@ class CommitResult {
 /// Verification before burning is the step that matters most: RAM can be
 /// re-written, but a corrupt page committed to EEPROM is what strands someone
 /// at the roadside.
+///
+/// An ECU accepts a burn before it has saved it. [waitUntilSaved] tells when
+/// it has, and it must stay switched on until then.
 class TuneWriter {
   TuneWriter({
     required this.client,
@@ -54,6 +57,7 @@ class TuneWriter {
     required this.permission,
     this.blockingFactor,
     this.onSnapshot,
+    this.onCommitted,
   });
 
   final EcuClient client;
@@ -69,6 +73,26 @@ class TuneWriter {
   /// Invoked once, before the first write of the session, with a copy of the
   /// tune as it was. Intended to persist a restore point.
   final Future<void> Function(TuneState snapshot)? onSnapshot;
+
+  /// Invoked with each page once it is committed, before the next is begun.
+  final void Function(int page)? onCommitted;
+
+  /// The channels ECUs report in that a burn is still to be saved, with how
+  /// long after one each may read clear because saving has yet to start.
+  static const _savingChannels = {
+    // Speeduino: set before it answers the burn.
+    'burnPending': Duration.zero,
+    // rusEFI: a burn is held back until the page's CRC is asked for, as
+    // TunerStudio does after burning, or for two seconds. Only then is it
+    // reported.
+    'needBurn': Duration(seconds: 3),
+    // epicEFI's name for rusEFI's.
+    'needFlashBurn': Duration(seconds: 3),
+  };
+
+  /// The time since the ECU last accepted a burn - from this writer, or
+  /// possibly from one before it.
+  final _sinceBurn = Stopwatch()..start();
 
   bool _snapshotTaken = false;
 
@@ -107,9 +131,11 @@ class TuneWriter {
     }
 
     final burned = await client.burnPage(page);
+    if (burned) _sinceBurn.reset();
     // Clean either way: a page with no burn command is as committed as it
     // gets once it has been written and verified.
     tune.markClean(page);
+    onCommitted?.call(page);
 
     return CommitResult(
       page: page,
@@ -179,6 +205,49 @@ class TuneWriter {
       results.add(await commitPage(page));
     }
     return results;
+  }
+
+  /// Waits until the ECU says it has saved what was burned.
+  ///
+  /// An ECU answers a burn when it has accepted it, and saves later.
+  /// Speeduino starts a second after the last write and carries on in the
+  /// background: over a whole tune, an Arduino Mega took eight seconds. rusEFI
+  /// starts up to two seconds after the burn - and, on boards that cannot run
+  /// while they write to their flash, not before the engine has stopped.
+  /// Switched off before it is done, an ECU comes back with the old tune, or
+  /// with some of each.
+  ///
+  /// Returns `true` once the ECU has said so; `false` if [stop], asked before
+  /// each look, ended the wait first; and `null` where the definition has no
+  /// channel to tell by, as Speeduino's had not before 202207.
+  Future<bool?> waitUntilSaved({
+    required bool Function() stop,
+    Duration interval = const Duration(milliseconds: 250),
+  }) async {
+    final channels = tune.definition.outputChannels;
+    for (final MapEntry(key: name, value: head) in _savingChannels.entries) {
+      final field = channels.channelNamed(name);
+      final offset = field?.offset;
+      if (field == null || offset == null) continue;
+
+      final decoder = RealtimeDecoder(channels);
+      while (!stop()) {
+        // Timed before asking, not after: what the answer says was true some
+        // time in between.
+        final reported = _sinceBurn.elapsed >= head;
+        try {
+          final block =
+              await client.readRealtime(count: offset + field.type.bytes);
+          if (reported && decoder.decode(block)[name] == 0) return true;
+        } on EcuProtocolException {
+          // Neither saved nor not. rusEFI can stop answering while it writes
+          // its flash; whether the link is gone for good is for [stop] to say.
+        }
+        await Future<void>.delayed(interval);
+      }
+      return false;
+    }
+    return null;
   }
 
   Future<void> _ensureSnapshot() async {

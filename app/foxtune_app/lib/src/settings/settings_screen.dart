@@ -15,6 +15,7 @@ import '../tune/offline_tune.dart';
 import '../tune/surface_screen.dart';
 import '../tune/table_editor_screen.dart';
 import '../tune/tune_controller.dart';
+import '../tune/unsaved_burn.dart';
 import '../window/window_app_bar.dart';
 import 'curve_editor.dart';
 import 'dialog_view.dart';
@@ -171,6 +172,7 @@ class _Toolbar extends ConsumerWidget {
     final theme = Theme.of(context);
     final writeMode = ref.watch(writeModeProvider);
     final offline = ref.watch(editingOfflineProvider);
+    final unsaved = ref.watch(unsavedBurnProvider);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -217,6 +219,7 @@ class _Toolbar extends ConsumerWidget {
                 ),
               ],
             ),
+          if (unsaved.isNotEmpty) StillSaving(pages: unsaved.length),
           if (offline)
             FilledButton.icon(
               onPressed: () => MsqActions.save(context, ref, tune),

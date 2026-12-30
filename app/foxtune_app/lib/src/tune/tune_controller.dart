@@ -10,6 +10,7 @@ import '../connection/connection_state.dart';
 import '../storage/json_store.dart';
 import 'host_values.dart';
 import 'offline_tune.dart';
+import 'unsaved_burn.dart';
 
 /// Whether the user has deliberately enabled writing.
 ///
@@ -201,8 +202,11 @@ class TuneController extends AsyncNotifier<TuneState?> {
 
   /// Writes, verifies and burns every page with unsaved changes.
   ///
+  /// The ECU has accepted them then, but not saved them yet: [Burn.saved]
+  /// tells when it has.
+  ///
   /// Throws [WriteRefusedException] if the guard rails forbid it.
-  Future<List<CommitResult>> commitDirtyPages() async {
+  Future<Burn> commitDirtyPages() async {
     final tune = state.value;
     final connection = ref.read(connectionProvider);
     final client = ref.read(connectionProvider.notifier).client;
@@ -211,19 +215,27 @@ class TuneController extends AsyncNotifier<TuneState?> {
     }
 
     final definition = connection.definition!;
+    final unsaved = ref.read(unsavedBurnProvider.notifier);
     final writer = TuneWriter(
       client: client,
       tune: tune,
       permission: ref.read(writePermissionProvider),
       blockingFactor: definition.constants.blockingFactor!,
       onSnapshot: _saveSnapshot,
+      onCommitted: unsaved.add,
     );
 
-    final results = await writer.commitDirtyPages();
+    final Burn burn;
+    try {
+      await writer.commitDirtyPages();
+    } finally {
+      // If it failed, too: the pages before that were burned.
+      burn = unsaved.follow(writer);
+    }
     // The ECU now holds what we hold, so the comparison restarts from here.
     _baseline = tune.copy();
     notifyEdited();
-    return results;
+    return burn;
   }
 
   /// Whether [definition] declares a command that writes [page] into the
