@@ -414,7 +414,7 @@ class IniParser {
           offset: offset,
           lowBit: range[0],
           highBit: range[1],
-          options: options,
+          options: _byValue(options, range[1] - range[0] + 1),
           comment: comment,
         );
 
@@ -511,6 +511,33 @@ class IniParser {
       if (target != null) return List<String>.of(target);
     }
     return [unquote(trimmed)];
+  }
+
+  static final RegExp _numberedOption = RegExp(r'^(\d+)\s*=\s*"(.*)"$');
+
+  /// [options] with each label at the index of the value it stands for.
+  ///
+  /// Most definitions list a label for every value, in order. rusEFI's give
+  /// some settings only the labels a board has a use for, with their values:
+  /// `0="NONE",79="C6 CAM 2 / HALL2"`. The values in between become `INVALID`,
+  /// as the full lists have it for one that is no choice.
+  static List<String> _byValue(List<String> options, int bitCount) {
+    if (!options.any(_numberedOption.hasMatch)) return options;
+    final valueCount = bitCount < 1 ? 0 : 1 << bitCount;
+    final labels = <String>[];
+    for (final option in options) {
+      final numbered = _numberedOption.firstMatch(option);
+      final value = numbered == null
+          ? labels.length
+          : int.tryParse(numbered.group(1)!) ?? valueCount;
+      // The field has no room for such a value, so nothing can hold it.
+      if (value >= valueCount) continue;
+      while (labels.length <= value) {
+        labels.add('INVALID');
+      }
+      labels[value] = numbered?.group(2) ?? option;
+    }
+    return labels;
   }
 
   // --- ConstantsExtensions -------------------------------------------------

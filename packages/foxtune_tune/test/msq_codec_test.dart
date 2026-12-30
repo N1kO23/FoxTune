@@ -660,6 +660,33 @@ page = 1
     }
   });
 
+  test('an option the definition numbers is stored and saved as that number',
+      () {
+    // rusEFI's SENT inputs. By their place in the list, the second would be
+    // stored as pin 1 and no file from TunerStudio would match any of them.
+    final definition = IniParser().parse('''
+[MegaTune]
+signature = "speeduino 202504-dev"
+[Constants]
+endianness = little
+nPages     = 1
+pageSize   = 8
+page = 1
+  pin = bits, U16, 0, [0:8], 0="NONE",79="C6 CAM 2 / HALL2",80="C7 HALL3"
+''');
+    final tune = TuneState.empty(definition);
+    final pin = SettingView.of(tune, 'pin')!;
+    pin.setOptionIndex(pin.options.indexOf('C6 CAM 2 / HALL2'));
+    expect(tune.page(1).first, 79);
+    expect(pin.isSelectable(1), isFalse);
+
+    final xml = MsqCodec.encode(tune);
+    expect(xml, contains('<constant name="pin">"C6 CAM 2 / HALL2"</constant>'));
+    final restored = TuneState.empty(definition);
+    expect(MsqCodec.decode(xml, restored).isClean, isTrue);
+    expect(restored.page(1).first, 79);
+  });
+
   test('a value is scaled by the file\'s own settings, wherever they are', () {
     // TunerStudio lists settings first. rusEFI's own tools sort by name, which
     // puts the temperatures ahead of the setting that says what they are in.

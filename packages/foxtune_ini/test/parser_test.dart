@@ -198,6 +198,35 @@ page = 1
       expect(bits.hasCompleteOptions, isFalse);
     });
 
+    test('puts an option the definition numbers at that number', () {
+      // rusEFI lists only the pins a board has, each with the number it is
+      // stored as. Its place in the list would be some other pin.
+      final doc = parse('''
+#define pins = 0="NONE",5="C6 CAM 2 / HALL2"
+[Constants]
+page = 1
+  inOrder    = bits, U16, 0, [0:2], 0="NONE",3="C7 HALL3"
+  outOfOrder = bits, U16, 0, [0:2], 5="C6 CAM 2 / HALL2",0="NONE",3 = "C7"
+  shared     = bits, U16, 0, [0:2], \$pins
+  outOfRange = bits, U08, 2, [0:1], 0="NONE",2="A",4="B"
+  logic      = bits, U08, 3, [0:1], "1", "1 or 2", "1 = set, 2 = reset"
+  backwards  = bits, U08, 4, [3:0], "A", "B"
+''');
+      List<String> options(String name) =>
+          (doc.constants.findField(name)!.field as IniBitsField).options;
+      const none = 'INVALID';
+      expect(options('inOrder'), ['NONE', none, none, 'C7 HALL3']);
+      expect(options('outOfOrder'),
+          ['NONE', none, none, 'C7', none, 'C6 CAM 2 / HALL2']);
+      expect(options('shared'),
+          ['NONE', none, none, none, none, 'C6 CAM 2 / HALL2']);
+      expect(options('outOfRange'), ['NONE', none, 'A']);
+      expect(options('logic'), ['1', '1 or 2', '1 = set, 2 = reset'],
+          reason: 'a label that merely looks numbered');
+      expect(options('backwards'), ['A', 'B'],
+          reason: 'a mistyped range is no reason to refuse the definition');
+    });
+
     test('parses 1D and 2D arrays and computes their size', () {
       final doc = parse('''
 [Constants]
