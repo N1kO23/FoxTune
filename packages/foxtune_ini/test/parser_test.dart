@@ -108,6 +108,25 @@ page = 1
       expect(clt.toDisplay(0), -40);
     });
 
+    test('takes no more decimals than a number can be shown with', () {
+      // epicEFI's definitions of March to August 2026 have a doubled comma
+      // here, which puts the upper bound where the decimals belong.
+      final doc = IniParser().parse('''
+[Constants]
+nPages   = 1
+pageSize = 8
+page = 1
+  mistyped = scalar, U16, 0, "", 1,, 0, 0, 65535, 0
+  negative = scalar, U16, 2, "", 1, 0, 0, 65535, -1
+  most     = scalar, F32, 4, "", 1, 0, 0, 65535, 20
+''');
+      int? digits(String name) =>
+          (doc.constants.findField(name)!.field as IniScalarField).digits;
+      expect(digits('mistyped'), isNull);
+      expect(digits('negative'), isNull);
+      expect(digits('most'), 20);
+    });
+
     test('preserves an unevaluated expression instead of guessing', () {
       final doc = parse('''
 [PcVariables]

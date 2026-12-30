@@ -503,6 +503,24 @@ page = 1
       expect(written(tune, 'targets'), ['1', '0.8844', '0.8503']);
     });
 
+    test('declared by mistake neither stop a save nor a display', () {
+      // As in epicEFI's definitions of March to August 2026.
+      final tune = TuneState.empty(IniParser().parse('''
+[MegaTune]
+signature = "speeduino 202504-dev"
+[Constants]
+endianness = little
+nPages     = 1
+pageSize   = 8
+page = 1
+  canId = scalar, U16, 0, "", 1,, 0, 0, 65535, 0
+'''));
+      final at = tune.locate('canId')!;
+      tune.writeRaw(at.page, at.field, 1536);
+      expect(written(tune, 'canId'), ['1536']);
+      expect(SettingView.of(tune, 'canId')!.displayText, '1536');
+    });
+
     test('are enough to load every value back as it was', () {
       for (final asLambda in [0, 1]) {
         for (var raw = 0; raw < 256; raw++) {

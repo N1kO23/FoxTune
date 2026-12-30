@@ -485,13 +485,16 @@ class IniParser {
     final high =
         at(start + 4).isEmpty ? null : IniScalarValue.parse(at(start + 4));
     final digits = int.tryParse(at(start + 5).trim());
+    // No number can be shown with more than 20 decimals, and trying to throws.
+    // A definition that asks for more has its arguments out of step.
+    final usable = digits != null && digits >= 0 && digits <= 20;
     return (
       units: units,
       scale: scale,
       translate: translate,
       low: low,
       high: high,
-      digits: digits,
+      digits: usable ? digits : null,
     );
   }
 
