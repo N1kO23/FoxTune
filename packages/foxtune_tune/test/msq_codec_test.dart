@@ -623,6 +623,43 @@ ${array('fuelLoadBins', 1, load)}
     });
   });
 
+  test('an option called INVALID is neither saved nor loaded', () {
+    // Speeduino lists the inputs of its programmable outputs as numbers and
+    // again as options, where an unused one, 255, is among many INVALID ones.
+    final definition = IniParser().parse('''
+[MegaTune]
+signature = "speeduino 202504-dev"
+[Constants]
+endianness = little
+nPages     = 1
+pageSize   = 8
+page = 1
+  inputs = array, U08, 0, [2], "", 1.0, 0.0, 0.0, 255.0, 0
+  input0 = bits,  U08, 0, [0:2], "seconds", "INVALID", "RPM", "INVALID", "INVALID", "INVALID", "INVALID", "INVALID"
+  input1 = bits,  U08, 1, [0:2], "seconds", "INVALID", "RPM", "INVALID", "INVALID", "INVALID", "INVALID", "INVALID"
+''');
+    final tune = TuneState.empty(definition);
+    final inputs = tune.locate('inputs')!;
+    tune.writeRaw(inputs.page, inputs.field, 2, 0);
+    tune.writeRaw(inputs.page, inputs.field, 7, 1);
+
+    final saved = MsqCodec.encode(tune);
+    expect(saved, contains('<constant name="input0">"RPM"</constant>'));
+    expect(saved, isNot(contains('INVALID')), reason: 'as TunerStudio does');
+
+    // FoxTune up to 0.3.2 did save the label, which every such value shares.
+    final old = saved.replaceFirst(
+        '</constant>\n</page>',
+        '</constant>\n'
+            '<constant name="input1">"INVALID"</constant>\n</page>');
+    expect(old, contains('INVALID'));
+    for (final xml in [saved, old]) {
+      final restored = TuneState.empty(definition);
+      expect(MsqCodec.decode(xml, restored).isClean, isTrue);
+      expect(restored.page(1).sublist(0, 2), [2, 7]);
+    }
+  });
+
   test('a value is scaled by the file\'s own settings, wherever they are', () {
     // TunerStudio lists settings first. rusEFI's own tools sort by name, which
     // puts the temperatures ahead of the setting that says what they are in.

@@ -92,6 +92,13 @@ abstract final class MsqCodec {
   /// File format version FoxTune writes.
   static const String fileFormat = '5.0';
 
+  /// What a definition calls the values a setting has no option for.
+  ///
+  /// Many values share it, so it does not say which one a setting holds, and
+  /// taking the first would change it. TunerStudio leaves such a setting out
+  /// of the file. FoxTune up to 0.3.2 did not, so it is ignored in one.
+  static const String _noOption = 'INVALID';
+
   /// Serialises [tune] as a `.msq` document.
   ///
   /// Written by hand rather than through an XML pretty-printer: the row layout
@@ -147,6 +154,7 @@ abstract final class MsqCodec {
         final value = tune.readBits(page, field);
         if (value == null) return;
         final label = field.labelFor(value);
+        if (label == _noOption) return;
         // Bits are stored as the quoted option label, not as a number.
         final text = label == null ? '"$value"' : '"$label"';
         out.writeln('<$elementName name="${_attr(field.name)}">'
@@ -324,6 +332,11 @@ abstract final class MsqCodec {
         continue;
       }
 
+      if (located.field is IniBitsField &&
+          _labelIn(element.innerText) == _noOption) {
+        continue;
+      }
+
       final convert =
           _temperatureConversion(element.getAttribute('units'), located.field);
       final ok = _applyField(into, located.page, located.field,
@@ -387,6 +400,9 @@ abstract final class MsqCodec {
     ];
   }
 
+  /// The option named in a setting's [text].
+  static String _labelIn(String text) => text.trim().replaceAll('"', '');
+
   /// The numbers in an array's [text], or `null` if it holds anything else.
   static List<double>? _numbersIn(String text) {
     final numbers = <double>[];
@@ -422,7 +438,7 @@ abstract final class MsqCodec {
       {required bool rowsReversed}) {
     switch (field) {
       case IniBitsField():
-        final label = text.trim().replaceAll('"', '');
+        final label = _labelIn(text);
         var index = field.options.indexOf(label);
         if (index < 0) {
           // Some writers store the numeric value instead of the label.
