@@ -611,8 +611,7 @@ class _WithRecoveredEdits extends ConsumerWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Unburned changes to ${recovered.pages.length} '
-                        'page(s) were kept when the connection ended.',
+                        _describe(recovered),
                         style: theme.textTheme.bodyMedium,
                       ),
                     ),
@@ -650,6 +649,16 @@ class _WithRecoveredEdits extends ConsumerWidget {
       ],
     );
   }
+
+  static String _describe(RecoveredEdits recovered) => [
+    if (recovered.unsaved.isNotEmpty)
+      'The ECU was still saving ${recovered.unsaved.length} page(s) when the '
+          'connection ended. If it was switched off, it may have only part of '
+          'them: save the tune here to load and burn it again.',
+    if (recovered.pages.isNotEmpty)
+      'Unburned changes to ${recovered.pages.length} page(s) were kept when '
+          'the connection ended.',
+  ].join(' ');
 }
 
 class _FailedView extends ConsumerWidget {

@@ -9,6 +9,7 @@ import 'package:foxtune_app/src/tune/cursor_readout.dart';
 import 'package:foxtune_app/src/tune/table_editor_screen.dart';
 import 'package:foxtune_app/src/tune/table_grid.dart';
 import 'package:foxtune_app/src/tune/tune_controller.dart';
+import 'package:foxtune_app/src/tune/unsaved_burn.dart';
 import 'package:foxtune_ini/foxtune_ini.dart';
 import 'package:foxtune_protocol/foxtune_protocol.dart';
 import 'package:foxtune_tune/foxtune_tune.dart';
@@ -85,6 +86,7 @@ void main() {
     WritePermission permission = const WritePermission.granted(),
     Size size = const Size(1400, 1000),
     RealtimeSnapshot? live,
+    Set<int> unsaved = const {},
   }) async {
     await tester.binding.setSurfaceSize(size);
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -100,6 +102,7 @@ void main() {
                 ? const Stream<RealtimeSnapshot>.empty()
                 : Stream<RealtimeSnapshot>.value(live),
           ),
+          unsavedBurnProvider.overrideWithBuild((ref, _) => unsaved),
         ],
         child: MaterialApp(
           theme: brandTheme(Brightness.light),
@@ -143,6 +146,21 @@ void main() {
     // its widest title and overflowed the toolbar in portrait.
     expect(tester.takeException(), isNull);
     expect(find.byType(TableGrid), findsOneWidget);
+  });
+
+  testWidgets('says that the ECU is still saving, on a phone too', (
+    tester,
+  ) async {
+    await pumpEditor(tester, size: const Size(390, 844), unsaved: {2, 5});
+    final saving = find.text('Saving 2 page(s): leave the ECU on');
+    expect(saving, findsOneWidget);
+
+    // And no longer than that.
+    ProviderScope.containerOf(tester.element(find.byType(TableEditorScreen)))
+        .read(unsavedBurnProvider.notifier)
+        .clear();
+    await tester.pump();
+    expect(saving, findsNothing);
   });
 
   testWidgets('can leave an unresolved table at phone width', (tester) async {

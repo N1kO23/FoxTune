@@ -20,7 +20,8 @@ import 'package:foxtune_tune/simulation.dart';
 /// how much fuel goes in, the engine's own airflow decides how much it needed,
 /// and the wideband reports the difference through a sensor lag. Edit the VE
 /// table in FoxTune and the simulated AFR moves; closed-loop correction trims
-/// against it; autotuning can be driven end to end without an engine.
+/// against it; autotuning can be driven end to end without an engine. A burn
+/// takes a few seconds to save, as on the real thing.
 ///
 /// Seed it with a real tune via `--msq` to get realistic tables and settings.
 /// That also matters for correctness, not just realism: channels like
@@ -127,7 +128,7 @@ Future<void> main(List<String> args) async {
     blockingFactor: definition.constants.blockingFactor ?? 251,
     channels: definition.outputChannels,
     constantResolver: (name) => engine.resolve(name),
-  );
+  )..saveTime = const Duration(seconds: 3);
 
   if (tuneLoaded) {
     for (var page = 1; page <= ecu.pages.length; page++) {
@@ -193,7 +194,9 @@ Future<void> _serveRusEfi(
   final ecu = FakeRusEfi.fromDefinition(
     definition,
     constantResolver: (name) => engine.resolve(name),
-  );
+  )
+    ..saveDelay = const Duration(seconds: 2)
+    ..saveTime = const Duration(seconds: 3);
   if (tune != null) {
     for (var page = 1; page <= ecu.pages.length; page++) {
       ecu.pages[page - 1].setAll(0, tune.page(page));

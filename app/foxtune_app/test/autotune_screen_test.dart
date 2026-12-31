@@ -12,6 +12,7 @@ import 'package:foxtune_app/src/connection/connection_state.dart';
 import 'package:foxtune_app/src/dashboard/dashboard_controller.dart';
 import 'package:foxtune_app/src/tune/table_grid.dart';
 import 'package:foxtune_app/src/tune/tune_controller.dart';
+import 'package:foxtune_app/src/tune/unsaved_burn.dart';
 import 'package:foxtune_ini/foxtune_ini.dart';
 import 'package:foxtune_protocol/foxtune_protocol.dart';
 import 'package:foxtune_transport/foxtune_transport.dart';
@@ -211,6 +212,7 @@ void main() {
     EcuFamily? family,
     String? signature,
     Object? sendFailure,
+    Set<int> unsaved = const {},
   }) async {
     await tester.binding.setSurfaceSize(size);
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -225,6 +227,7 @@ void main() {
               _Connection(connectionFor(family: family, signature: signature)),
         ),
         writePermissionProvider.overrideWithValue(permission),
+        unsavedBurnProvider.overrideWithBuild((ref, _) => unsaved),
         realtimeMonitorProvider.overrideWithValue(null),
         realtimeProvider.overrideWith((ref) {
           // The app's realtime feed reaches the tune: the decoder needs
@@ -298,6 +301,14 @@ void main() {
     // The status strip is at its widest once there is data and a reason.
     await drive(tester, afr: 15.5, count: 10);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('says that the ECU is still saving, on a phone too', (
+    tester,
+  ) async {
+    await pumpAutotune(tester, size: const Size(400, 850), unsaved: {2});
+
+    expect(find.text('Saving 1 page(s): leave the ECU on'), findsOneWidget);
   });
 
   testWidgets('is not offered for a firmware it has not been checked on', (

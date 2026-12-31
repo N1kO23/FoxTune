@@ -12,6 +12,7 @@ import 'package:foxtune_app/src/logging/log_files.dart';
 import 'package:foxtune_app/src/tune/offline_tune.dart';
 import 'package:foxtune_app/src/tune/table_grid.dart';
 import 'package:foxtune_app/src/tune/tune_controller.dart';
+import 'package:foxtune_app/src/tune/unsaved_burn.dart';
 import 'package:foxtune_ini/foxtune_ini.dart';
 import 'package:foxtune_tune/foxtune_tune.dart';
 import 'package:material_ui/material_ui.dart';
@@ -252,6 +253,17 @@ void main() {
     expect(tune.isDirty, isTrue);
     expect(find.textContaining('until you burn'), findsOneWidget);
     expect(buttonLabelled(tester, 'Apply').onPressed, isNull);
+  });
+
+  testWidgets('says that the ECU is still saving', (tester) async {
+    await pump(
+      tester,
+      extra: [
+        unsavedBurnProvider.overrideWithBuild((ref, _) => {2}),
+      ],
+    );
+
+    expect(find.text('Saving 1 page(s): leave the ECU on'), findsOneWidget);
   });
 
   testWidgets('a read-only session can look but not apply', (tester) async {

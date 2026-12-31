@@ -97,6 +97,24 @@ abstract class FakeTsEcu {
   /// step can be proven to catch it.
   bool mutateAfterWrite = false;
 
+  /// How long this ECU takes to save a burn - at once, unless set.
+  ///
+  /// A real one does not save at once: it answers the burn, saves
+  /// [saveDelay] later, and says in its live data - in [savingChannel] - that
+  /// it has something left to save. Needs [channels].
+  Duration saveTime = Duration.zero;
+
+  /// How long this ECU waits before it starts to save a burn, saying nothing
+  /// of it meanwhile.
+  Duration saveDelay = Duration.zero;
+
+  /// The channel in which this firmware reports a burn it has yet to save.
+  String get savingChannel;
+
+  /// Whether a burn is still to be saved, reported or not.
+  bool get isSaving => _saveTimer != null;
+  Timer? _saveTimer;
+
   /// How fast the link to this ECU is, in bytes a second - or `null` for as
   /// fast as the socket goes.
   ///
@@ -137,6 +155,8 @@ abstract class FakeTsEcu {
 
   Future<void> stop() async {
     stopEngineSimulation();
+    _saveTimer?.cancel();
+    _saveTimer = null;
     for (final socket in [..._clients]) {
       socket.destroy();
     }
@@ -191,6 +211,25 @@ abstract class FakeTsEcu {
   void burn(int page) {
     burnedPages.add(page);
     ramDirty.remove(page);
+    if (saveTime == Duration.zero) return;
+
+    // As on the real thing, the last of several burns decides when.
+    _saveTimer?.cancel();
+    if (saveDelay == Duration.zero) return _save();
+    _saveTimer = Timer(saveDelay, _save);
+  }
+
+  void _save() {
+    _reportSaving(true);
+    _saveTimer = Timer(saveTime, () {
+      _reportSaving(false);
+      _saveTimer = null;
+    });
+  }
+
+  void _reportSaving(bool saving) {
+    final field = channels?.channelNamed(savingChannel);
+    if (field is IniBitsField) _writeBits(field, saving ? 1 : 0);
   }
 
   void _consume(Socket socket, BytesBuilder buffer, List<int> chunk) {

@@ -83,8 +83,9 @@ codec does sits above the `EcuLink` byte pipe, so it can be driven by an in-memo
 
 On Android, plugging a Speeduino in offers to open FoxTune; ticking "always" stops the USB
 permission prompt from coming back. The screen stays on while connected, unless App settings say
-otherwise. A pulled cable is noticed at once and reported as a lost connection, and any edits not yet burned are kept so they
-can be saved as a `.msq`. Tunes, table exports and datalogs leave the phone through Android's own
+otherwise. A pulled cable is noticed at once and reported as a lost connection, and any edits not
+yet burned - or burned, but not yet saved by the ECU - are kept so they can be saved as a `.msq`.
+Tunes, table exports and datalogs leave the phone through Android's own
 "Save to" picker. [BUILDING.md](BUILDING.md#testing-on-a-phone) has the checklist for trying
 it on a real phone.
 
@@ -117,7 +118,7 @@ added without disturbing anything above it.
 | **Autotune**      | VE table tuned against the AFR/lambda target from live wideband data or a recorded log, filtered by the definition's own `[VeAnalyze]` rules                                                                        |
 | **Live position** | The operating cell ringed, the four interpolation neighbours marked, and a dot at the exact interpolated point - in the grid and on the 3D surface                                                                  |
 | **3D surface**    | Orbitable isometric mesh, no GL dependency                                                                                                                                                                          |
-| **Writing**       | Write to RAM, verify by the ECU's own page CRC, then burn                                                                                                                                                           |
+| **Writing**       | Write to RAM, verify by the ECU's own page CRC, then burn - and say so once the ECU has saved it                                                                                                                    |
 | **Tune files**    | `.msq` read and write, matched by name; edited with no ECU connected and saved back out                                                                                                                             |
 | **Logging**       | MegaLogViewer-compatible `.msl`, columns from `[Datalog]`                                                                                                                                                           |
 
@@ -678,12 +679,17 @@ has to _earn_:
 4. **Verified before it is permanent.** Each page is written to RAM, then the ECU is asked for
    that page's own CRC-32. Only on a match is it burned to EEPROM. RAM can be rewritten; a
    corrupt page burned to EEPROM is what strands someone at the roadside.
-5. **Bounded when automatic.** Autotuning moves a cell by a small step at a time and never
+5. **Burned when the ECU says so.** An ECU accepts a burn at once and saves it after: a Speeduino
+   took eight seconds over a whole tune, and some rusEFI boards wait for the engine to stop.
+   Until it reports that it has finished, FoxTune asks you to leave it switched on, and if the
+   connection ends first the tune is kept. Speeduino before 202207 does not report it; there
+   FoxTune asks for another 15 seconds instead.
+6. **Bounded when automatic.** Autotuning moves a cell by a small step at a time and never
    further from where it started than the session limit, waits for the ECU to be running a
    correction before judging it, and refuses to run on a sensor that cannot measure what it
    needs. It never burns: without a burn its corrections reach the ECU only when Send to ECU is
    on, into RAM, a cell at a time, each read back.
-6. **Confirmed when there is no burn.** A sensor calibration is saved by the ECU the moment it
+7. **Confirmed when there is no burn.** A sensor calibration is saved by the ECU the moment it
    arrives. Sending one needs write mode as well, is confirmed first, and is checked against
    the checksum the ECU keeps of what it saved.
 

@@ -13,7 +13,9 @@ import 'tune_controller.dart';
 class BurnActions {
   const BurnActions._();
 
-  /// Confirms, then writes, verifies and burns every changed page.
+  /// Confirms, then writes, verifies and burns every changed page - and says
+  /// so once the ECU has saved them, not before: until then, [StillSaving]
+  /// asks to leave it switched on.
   static Future<void> confirmAndBurn(
     BuildContext context,
     WidgetRef ref,
@@ -27,9 +29,21 @@ class BurnActions {
 
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final results = await ref.read(tuneProvider.notifier).commitDirtyPages();
+      final burn = await ref.read(tuneProvider.notifier).commitDirtyPages();
+      final saved = await burn.saved;
+      if (saved == false || !messenger.mounted) return;
+      final burned = 'Burned ${burn.pages.length} page(s) to EEPROM.';
       messenger.showSnackBar(
-        SnackBar(content: Text('Burned ${results.length} page(s) to EEPROM.')),
+        saved == true
+            ? SnackBar(content: Text(burned))
+            : SnackBar(
+                content: Text(
+                  '$burned This firmware does not say when it has finished '
+                  'saving them: leave the ECU switched on for another 15 '
+                  'seconds.',
+                ),
+                duration: const Duration(seconds: 8),
+              ),
       );
     } on Object catch (error) {
       messenger.showSnackBar(
@@ -41,6 +55,38 @@ class BurnActions {
       );
     }
   }
+}
+
+/// Says that the ECU is still saving what was burned, where the number of
+/// changed pages stood before.
+class StillSaving extends StatelessWidget {
+  const StillSaving({super.key, required this.pages});
+
+  /// How many pages it has yet to save.
+  final int pages;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message:
+        'The ECU has accepted the burn, and saves it in the background. '
+        'Switched off before it is done, it loses some of the changes. '
+        'Some ECUs wait until the engine has stopped.',
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.hourglass_top, size: 16, color: StatusPalette.warning),
+        const SizedBox(width: 4),
+        // On a narrow phone with large text, over two lines.
+        Flexible(
+          child: Text(
+            'Saving $pages page(s): leave the ECU on',
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: StatusPalette.warning),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Confirmation before anything is made permanent.
