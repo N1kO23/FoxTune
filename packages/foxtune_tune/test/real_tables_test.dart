@@ -144,8 +144,9 @@ page = 1
   test('the VE table matches how TunerStudio displays it', () {
     // The decisive orientation check. A .msq holds each table in
     // ascending-axis order, so reading the file directly gives an independent
-    // answer to what our view should show - independent of our own storage
-    // conventions, which import and export share and could be wrong together.
+    // answer to what our view should show, and to what should be on the page -
+    // independent of our own storage conventions, which import and export
+    // share and could be wrong together.
     final tuneFile = File('/home/nullpointr/Speeduino/Speeduino base tune.msq');
     if (!tuneFile.existsSync()) {
       markTestSkipped('base tune not available');
@@ -176,6 +177,16 @@ page = 1
           reason: 'row $r differs from the tune file - the table is '
               'transposed or mirrored');
     }
+
+    // The view shows an axis ascending however it is stored, so it cannot say
+    // whether the page is right. An ECU needs the bins themselves to rise.
+    expect([
+      for (var i = 0; i < 256; i++) tune.readRaw(view.page, view.zField, i),
+    ], [
+      for (final row in fileRows) ...row,
+    ]);
+    expect(view.xReversed, isFalse);
+    expect(view.yReversed, isFalse);
   });
 
   group('single-table files', () {

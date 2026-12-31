@@ -11,15 +11,20 @@ enum CellChange { raised, lowered }
 ///
 /// ## Axis orientation
 ///
-/// The firmware stores both axis arrays descending - `x[0]` is the highest RPM,
-/// `y[0]` the highest load - so which end is which is **derived from the
-/// data**: axis bins must increase, and an axis that reads back descending is
-/// stored reversed.
+/// An ECU sends both axis arrays ascending - `x[0]` is the lowest RPM, `y[0]`
+/// the lowest load - with the value grid to match: row 0 at the lowest load,
+/// column 0 at the lowest RPM. That goes for Speeduino 202501 too: it keeps
+/// them the other way round in its own memory, and turns them as it sends them.
 ///
-/// The value grid does not simply mirror both axes. Rows follow the Y array,
-/// but columns are stored in ascending-X order, opposite to the X array. That
-/// asymmetry is the firmware's, confirmed both by its own worked example and
-/// by comparing our output against a TunerStudio-written tune.
+/// Some tunes hold them descending all the same. FoxTune up to 0.3.2 reversed
+/// the rows of every array in a `.msq`, so a tune it loaded from TunerStudio
+/// went to the ECU like that. Which end is which is therefore **derived from
+/// the data**: axis bins must increase, and an axis that reads back descending
+/// is stored reversed.
+///
+/// The value grid does not simply mirror both axes. With its rows reversed the
+/// Y array and the grid's rows are turned round together, while the columns
+/// within a row stay as they were and only the X array's own bins turn.
 ///
 /// This view always presents the canonical orientation: column 0 is the lowest
 /// X, row 0 is the lowest Y.
@@ -291,15 +296,11 @@ class TableView {
 
   int _cellIndex(int row, int column) {
     // Rows follow the Y axis array, but columns do NOT follow the X axis
-    // array. The firmware stores both axis arrays descending, yet lays the
-    // values out with row 0 at Y-Max and column 0 at X-Min - its own worked
-    // example has `value[0][0]` holding the cell at (Y-Max, X-Min) while
-    // `x[0]` holds X-Max. Mirroring the columns to match the axis array
-    // transposes the table left-to-right, which on a VE table means fuelling
-    // the top of the rev range with idle numbers.
-    //
-    // Confirmed against a TunerStudio-written tune: with the columns mirrored,
-    // our display was the exact reverse of TunerStudio's for the same row.
+    // array. A tune holding its axes descending had the rows of each array
+    // reversed: that turns the X bins round, one to a row, but not the columns
+    // within the grid's rows. Mirroring the columns to match the axis array
+    // would show the table reversed left-to-right, which on a VE table means
+    // fuelling the top of the rev range with idle numbers.
     final storedRow = _storageIndex(row, rows, yReversed);
     return storedRow * columns + column;
   }

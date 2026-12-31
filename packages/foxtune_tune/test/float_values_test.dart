@@ -82,6 +82,27 @@ void main() {
     );
   });
 
+  test('mixture targets survive a round trip through a .msq', () {
+    // The definition gives this table's digits as a formula, one for AFR and
+    // two for lambda. Saved with none, 14.7 AFR is 15 and 0.85 lambda is 1.
+    for (final (asLambda, target) in [(0, 14.7), (1, 0.85)]) {
+      final tune = TuneState.empty(doc);
+      final setting = tune.locate('useLambdaOnInterface')!;
+      tune.writeBits(setting.page, setting.field as IniBitsField, asLambda);
+      TableView.of(tune, doc.tableNamed('lambdaTableTbl')!)!
+          .setValueAt(2, 3, target);
+
+      final restored = TuneState.empty(doc);
+      MsqCodec.decode(MsqCodec.encode(tune), restored);
+
+      expect(
+        TableView.of(restored, doc.tableNamed('lambdaTableTbl')!)!
+            .valueAt(2, 3),
+        closeTo(target, 0.004),
+      );
+    }
+  });
+
   test('a float channel keeps its decimals', () {
     final channels = doc.outputChannels;
     final block = Uint8List(channels.blockSize!);

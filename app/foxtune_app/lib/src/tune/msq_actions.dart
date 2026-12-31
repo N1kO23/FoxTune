@@ -154,6 +154,10 @@ abstract final class MsqActions {
     if (outcome.converted.isNotEmpty)
       '${outcome.converted.length} were saved in the other temperature '
           'scale, and converted.',
+    // Said for the same reason: the file lists these the other way up.
+    if (outcome.turnedRound.isNotEmpty)
+      '${outcome.turnedRound.length} were in the reverse order FoxTune 0.3.2 '
+          'and older saved tables in, and were turned round.',
   ].join(' ');
 }
 

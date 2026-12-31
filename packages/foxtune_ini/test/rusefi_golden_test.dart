@@ -54,6 +54,16 @@ void main() {
       expect(constants.blockReadTimeoutMs, 3000);
     });
 
+    test('knows an option by the number the definition gives it', () {
+      IniBitsField bits(String name) =>
+          doc.constants.findField(name)!.field as IniBitsField;
+      final pin = bits('sentInputPins1');
+      expect(pin.labelFor(0), 'NONE');
+      expect(pin.labelFor(79), 'C6 CAM 2 / HALL2');
+      expect(pin.labelFor(80), 'C7 HALL3');
+      expect(bits('engineType').labelFor(99), 'MINIMAL_PINS');
+    });
+
     test('streams more realtime data than one transfer carries', () {
       final channels = doc.outputChannels;
       expect(channels.getCommand, 'O%2o%2c');
